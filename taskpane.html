@@ -55,17 +55,17 @@
       <div><label>ปีนี้ — เครดิต</label><select id="cCurCr"></select></div>
       <div><label>ปีก่อน — เดบิต</label><select id="cPrvDr"></select></div>
       <div><label>ปีก่อน — เครดิต</label><select id="cPrvCr"></select></div>
+      <div><label>เคลื่อนไหว — เดบิต</label><select id="cMovDr"></select></div>
+      <div><label>เคลื่อนไหว — เครดิต</label><select id="cMovCr"></select></div>
       <div><label>แถวแรกของข้อมูล</label><input type="number" id="start" min="1" value="3"></div>
-      <div><label>ปีบัญชี (พ.ศ.)</label><input type="number" id="year" placeholder="2568"></div>
     </div>
-    <label>ชื่อกิจการ</label><input type="text" id="company">
-    <div class="hint" id="tbInfo">โปรแกรมเดาคอลัมน์ให้จากหัวตาราง (ยกมา = ปีก่อน, คงเหลือ = ปีนี้) ตรวจให้ถูกก่อนไปขั้นต่อไป</div>
+    <div class="hint" id="tbInfo">โปรแกรมเดาคอลัมน์ให้จากหัวตาราง (ยกมา = ปีก่อน, เปลี่ยนแปลง = เคลื่อนไหว, คงเหลือ = ปีนี้)</div>
   </section>
 
   <section class="card" id="c2">
     <h2><span class="n"><span>2</span></span>จัด Group / Sub Group</h2>
     <button id="btnMap">จัด Group อัตโนมัติ (ตามผังบัญชี)</button>
-    <div class="hint">สร้างชีต <b>Mapping</b> และเก็บ Group ที่เคยแก้เองไว้ บัญชีที่ใช้กฎผังบัญชีจัดไม่ได้จะเป็นช่องว่าง แก้เองได้จาก dropdown ในคอลัมน์ C</div>
+    <div class="hint">สร้างชีต <b>Mapping</b> (Group ที่เคยแก้เองจะไม่ถูกทับ) และชีต <b>รายการปรับปรุง</b> สำหรับลง AJE / แยกแสดงรายการ เช่น เงินฝากกับเงินเบิกเกินบัญชี — ลงรายการแล้วกดปุ่มนี้อีกครั้งเพื่อดึงบัญชีใหม่เข้า Mapping</div>
     <details>
       <summary>🤖 ให้ AI จัดบัญชีที่ยังว่าง (ไม่บังคับ)</summary>
       <div class="grid2">
@@ -83,7 +83,7 @@
   <section class="card" id="c3">
     <h2><span class="n"><span>3</span></span>ออกงบการเงิน</h2>
     <button id="btnFS">สร้างงบการเงิน + หมายเหตุ</button>
-    <div class="hint">สร้างชีต งบฐานะการเงิน · งบกำไรขาดทุน · หมายเหตุ · ตรวจสอบ เป็น<b>สูตรที่ลิงก์กลับไปที่ Mapping และ TB</b> ถ้าแก้ TB ตัวเลขจะอัปเดตเอง ส่วนถ้าเพิ่มบัญชีหรือย้าย Group ต้องกดปุ่มนี้ใหม่</div>
+    <div class="hint">สร้างตามรูปแบบงบแสงฟ้า: งบฐานะการเงิน · งบกำไรขาดทุน · งบการเปลี่ยนแปลง · หมายเหตุ · ต้นทุน · ขายและบริหาร · ภาษี · ตรวจสอบ ทุกตัวเลขเป็นสูตรตามรหัสบัญชี<br>ครั้งแรกให้ไปกรอกชีต <b>ข้อมูลประกอบ</b> (ช่องเหลือง) แล้วงบจะอัปเดตเอง ค่าที่กรอกไว้จะไม่หายเมื่อกดสร้างใหม่</div>
   </section>
 
   <section class="card" id="c4">
