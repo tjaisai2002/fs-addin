@@ -124,11 +124,11 @@ async function writeLayout(ctx, sh) {
   const all = ws.getRangeByIndexes(0, 0, last, maxCol);
   all.format.font.name = sh.font.name;
   all.format.font.size = sh.font.size;
-  all.format.rowHeight = sh.font.rowHeight;
+  all.format.rowHeight = sh.rowHeight;
   ws.showGridlines = false;
   setWidthsPt(ws, sh.widthsPt);
   // แถวเส้นใต้หัวรายงานของทุกหน้าเตี้ย (ตามแทมเพลต)
-  sh.heights.forEach((h, i) => { if (h !== sh.font.rowHeight) ws.getRange(`A${i + 1}`).format.rowHeight = h; });
+  sh.heights.forEach((h, i) => { if (h !== sh.rowHeight) ws.getRange(`A${i + 1}`).format.rowHeight = h; });
   (sh.hiddenCols || []).forEach(c => { ws.getRange(`${c}:${c}`).columnHidden = true; });
   await ctx.sync();
   all.formulas = grid;

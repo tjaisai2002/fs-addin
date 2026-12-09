@@ -415,19 +415,23 @@
       });
     });
     const lastRow = (page + 1) * P;
-    const hOf = off => (spec.smallRows || [3, 4]).includes(off) ? 7.5 : spec.font.rowHeight;
-    const heights = Array.from({ length: lastRow }, (_, i) => hOf(i % P));
+    const small = spec.smallRows || [3, 4];
     // ย่อให้ 1 หน้าในไฟล์ = 1 แผ่น A4 พอดี (กว้างและสูง)
     // ความกว้างคอลัมน์เป็น "พอยต์" ชุดเดียวกับที่ Add-in ตั้งให้จริง → คำนวณขนาดย่อได้ตรง
     const widthsPt = {};
     Object.entries(spec.widths || {}).forEach(([c, w]) => { widthsPt[c] = colPx(w) * 0.75; });
     const lastC = colNum(spec.printCols);
     let wPt = 0; for (let c = 1; c <= lastC; c++) wPt += widthsPt[colLetter(c)] ?? colPx(8.43) * 0.75;
-    const pageH = heights.slice(0, P).reduce((a, b) => a + b, 0);
     const availW = 595.3 - (MARGINS.left + MARGINS.right) * 72, availH = 841.9 - (MARGINS.top + MARGINS.bottom) * 72;
-    // เผื่อ 4% กันเครื่องที่ฟอนต์/ไดรเวอร์เครื่องพิมพ์ต่างกันเล็กน้อย
-    const scale = Math.max(10, Math.min(100, Math.floor(Math.min(availW / wPt, availH / pageH) * 96)));
-    return { name: spec.name, cells, merges: merges.map(m => m.replace(/(\d+)/g, x => String(+x + 1))), breaks, lastRow, heights, scale, margins: MARGINS,
+    const nSmall = small.filter(o => o < P).length, nNormal = P - nSmall;
+    // 1) ย่อตามความกว้าง (เผื่อ 4%)
+    const baseH = nNormal * spec.font.rowHeight + nSmall * 7.5;
+    const scale = Math.max(10, Math.min(100, Math.floor(Math.min(availW / wPt, availH / baseH) * 96)));
+    // 2) ยืดความสูงแถวให้ 1 หน้าเต็มแผ่น A4 พอดี (ช่องลงชื่ออยู่ท้ายกระดาษ) — ปัดลงทีละ 0.75pt และเผื่อ 2%
+    const fitRow = Math.floor((((availH * 0.98) / (scale / 100)) - nSmall * 7.5) / nNormal / 0.75) * 0.75;
+    const rowHeight = Math.max(spec.font.rowHeight, Math.min(fitRow, 60));
+    const heights = Array.from({ length: lastRow }, (_, i) => small.includes(i % P) ? 7.5 : rowHeight);
+    return { name: spec.name, cells, merges: merges.map(m => m.replace(/(\d+)/g, x => String(+x + 1))), breaks, lastRow, heights, rowHeight, scale, margins: MARGINS,
       widths: spec.widths, widthsPt, printCols: spec.printCols, hiddenCols: spec.hiddenCols || [], font: spec.font, ids: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v + 1])) };
   }
 
