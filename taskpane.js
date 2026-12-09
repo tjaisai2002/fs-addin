@@ -5,7 +5,10 @@
 const C = FSCore;
 const SH = C.SH;
 const $ = (id) => document.getElementById(id);
-const NUMFMT = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-';
+const NUMFMT = C.NUMFMT;
+const PCTFMT = C.PCTFMT;
+const PROFILE_KEYS = ['company', 'regno', 'regdate', 'addr1', 'addr2', 'business', 'director', 'director2', 'repdate', 'meetno', 'agmdate'];
+let pendingInputs = new Map();
 const WORK_FONT = 'Tahoma';
 const DEFAULT_MODEL = { gemini: 'gemini-2.5-flash', claude: 'claude-sonnet-5-5' };
 const COLS = ['cCode', 'cName', 'cCurDr', 'cCurCr', 'cPrvDr', 'cPrvCr', 'cMovDr', 'cMovCr'];
@@ -102,7 +105,7 @@ function applyStyle(rangeAreasOrRange, tokens) {
   if (t.has('red')) f.font.color = '#C00000';
   if (t.has('c')) f.horizontalAlignment = 'Center';
   if (t.has('num')) rangeAreasOrRange.numberFormat = [[NUMFMT]];
-  if (t.has('pct')) rangeAreasOrRange.numberFormat = [['0.00']];
+  if (t.has('pct')) rangeAreasOrRange.numberFormat = [[PCTFMT]];
   if (t.has('int')) rangeAreasOrRange.numberFormat = [['0']];
   if (t.has('bt')) f.borders.getItem('EdgeTop').style = 'Continuous';
   if (t.has('bd')) f.borders.getItem('EdgeBottom').style = 'Double';
@@ -122,6 +125,9 @@ async function writeLayout(ctx, sh) {
   all.format.rowHeight = sh.font.rowHeight;
   ws.showGridlines = false;
   setWidths(ws, sh.widths);
+  // แถวเส้นใต้หัวรายงานของทุกหน้าเตี้ย (ตามแทมเพลต)
+  sh.heights.forEach((h, i) => { if (h !== sh.font.rowHeight) ws.getRange(`A${i + 1}`).format.rowHeight = h; });
+  (sh.hiddenCols || []).forEach(c => { ws.getRange(`${c}:${c}`).columnHidden = true; });
   await ctx.sync();
   all.formulas = grid;
   await ctx.sync();
@@ -145,8 +151,11 @@ async function writeLayout(ctx, sh) {
     ws.pageLayout.setPrintArea(`A1:${sh.printCols}${last}`);
     ws.pageLayout.orientation = Excel.PageOrientation.portrait;
     ws.pageLayout.paperSize = Excel.PaperType.a4;
-    ws.pageLayout.zoom = { horizontalFitToPages: 1, verticalFitToPages: 0 };
-    ws.pageLayout.leftMargin = 54; ws.pageLayout.rightMargin = 36; ws.pageLayout.topMargin = 43; ws.pageLayout.bottomMargin = 36;
+    ws.pageLayout.zoom = { scale: sh.scale };
+    const m = sh.margins;
+    ws.pageLayout.leftMargin = m.left * 72; ws.pageLayout.rightMargin = m.right * 72; ws.pageLayout.topMargin = m.top * 72; ws.pageLayout.bottomMargin = m.bottom * 72;
+    ws.pageLayout.headerMargin = m.header * 72; ws.pageLayout.footerMargin = m.footer * 72;
+    ws.pageLayout.centerHorizontally = false;
   } catch (e) { console.warn('pageLayout', e); }
   await ctx.sync();
   return ws;
@@ -268,7 +277,7 @@ async function buildMapping() {
   });
   log(`จัด Group แล้ว ${acc.length} บัญชี · ใช้ของเดิม ${kept} · ตามกฎผังบัญชี ${ruled} · ยังว่าง ${blank}` +
     (blank ? '\n→ เลือก Group เองในชีต Mapping หรือให้ AI จัด' : ''), blank ? '' : 'ok');
-  done('c2');
+  done('c3');
 }
 
 async function writeMapping(ctx, acc, cfg) {
@@ -298,14 +307,16 @@ async function writeMapping(ctx, acc, cfg) {
 }
 
 // ================================================================ AI
-async function callAI(prompt) {
+async function callAI(prompt, file) {
   const prov = $('aiProv').value, key = $('aiKey').value.trim();
   const model = $('aiModel').value.trim() || DEFAULT_MODEL[prov];
-  if (!key) throw new Error('กรุณาใส่ API key');
+  if (!key) throw new Error('กรุณาใส่ API key ในส่วน "ตั้งค่า AI" ด้านล่าง');
+  rememberAI();
   if (prov === 'gemini') {
+    const parts = file ? [{ inline_data: { mime_type: file.mime, data: file.b64 } }, { text: prompt }] : [{ text: prompt }];
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
+      body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
     });
     const j = await res.json();
     if (!res.ok) throw new Error('Gemini: ' + (j.error && j.error.message || res.status));
@@ -314,17 +325,21 @@ async function callAI(prompt) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: 8000, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model, max_tokens: 8000, temperature: 0, messages: [{ role: 'user', content: file
+      ? [{ type: file.mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: file.mime, data: file.b64 } }, { type: 'text', text: prompt }]
+      : prompt }] }),
   });
   const j = await res.json();
   if (!res.ok) throw new Error('Claude: ' + (j.error && j.error.message || res.status));
   return j.content.map(c => c.text || '').join('');
 }
 
-async function aiGroup() {
+function rememberAI() {
   if ($('aiRemember').checked) { store.set('key.' + $('aiProv').value, $('aiKey').value.trim()); store.set('remember', '1'); }
   else { store.set('key.gemini', null); store.set('key.claude', null); store.set('remember', null); }
   store.set('prov', $('aiProv').value); store.set('model.' + $('aiProv').value, $('aiModel').value.trim());
+}
+async function aiGroup() {
   await Excel.run(async ctx => {
     const map = await readMapping(ctx);
     if (!map) throw new Error('ยังไม่มีชีต Mapping — กดปุ่มจัด Group อัตโนมัติก่อน');
@@ -373,8 +388,12 @@ async function generateFS() {
     await assertCanWrite(ctx, [SH.INP, SH.COGS, SH.SA, SH.PL, SH.SCE, SH.BS, SH.NT, SH.TAX, SH.CK]);
     const meta = C.detectMeta(tbRows);
     const oldInputs = await readOldInputs(ctx);
+    pendingInputs.forEach((v, k) => { if (v !== '' && v !== undefined) oldInputs.set(k, Object.assign({}, oldInputs.get(k) || {}, { c: v })); });
+    pendingInputs = new Map();
+    await ensureCustomNotes(ctx);
+    const customNotes = C.parseCustomNotes(await usedValues(ctx, SH.CN));
     log('กำลังสร้างงบ…');
-    const wb = C.buildWorkbook(acc, meta, oldInputs);
+    const wb = C.buildWorkbook(acc, meta, oldInputs, customNotes);
     const S = wb.sheets;
     // สร้างชีตทั้งหมดก่อน เพื่อให้สูตรที่อ้างข้ามชีตไม่ error
     for (const name of [SH.AJE, SH.INP, SH.COGS, SH.SA, SH.PL, SH.SCE, SH.BS, SH.NT, SH.TAX, SH.CK]) {
@@ -391,7 +410,11 @@ async function generateFS() {
     S.INP.table.forEach((r, i) => {
       if (i === 0) return;
       if (!r[0]) { const h = inp.getRange(`B${i + 1}:D${i + 1}`); h.format.font.bold = true; h.format.fill.color = '#DDEBF7'; }
-      else { inp.getRange(`C${i + 1}`).format.fill.color = '#FFF2CC'; if (/^(taxadd|taxless)/.test(r[0])) inp.getRange(`D${i + 1}`).format.fill.color = '#FFF2CC'; }
+      else {
+        inp.getRange(`C${i + 1}`).format.fill.color = '#FFF2CC';
+        if (/^(taxadd|taxless)/.test(r[0])) inp.getRange(`D${i + 1}`).format.fill.color = '#FFF2CC';
+        if (/^(show_|sme$)/.test(r[0])) { try { inp.getRange(`C${i + 1}`).dataValidation.rule = { list: { inCellDropDown: true, source: 'ใช่,ไม่ใช่' } }; } catch (e) { /* ignore */ } }
+      }
     });
     inp.freezePanes.freezeRows(1);
     await ctx.sync();
@@ -417,7 +440,7 @@ async function generateFS() {
     C.OUTPUT_ORDER.forEach((name, i) => { try { ctx.workbook.worksheets.getItem(name).position = i; } catch (e) { /* ignore */ } });
     ctx.workbook.worksheets.getItem(SH.BS).activate();
     await ctx.sync();
-    done('c3');
+    done('c4');
     await showChecks(ctx, wb);
   });
 }
@@ -439,9 +462,87 @@ async function showChecks(ctx, wb) {
     `<ul class="res">${items.filter(x => x.includes('bad')).join('')}</ul>` +
     (warns.length ? `<div style="margin-top:8px"><b>สิ่งที่ควรทำต่อ</b></div><ul class="res">${warns.join('')}</ul>` : '') +
     `<details><summary>ดูรายการตรวจทั้งหมด</summary><ul class="res">${items.join('')}</ul></details>`;
-  if (!fail) done('c4');
-  const info = wb ? ` · หมายเหตุ ${Object.keys(wb.noteNo).length + 5} ข้อ · สินค้า${wb.periodic ? 'ระบบสิ้นงวด' : 'ระบบต่อเนื่อง'}` : '';
+  if (!fail) done('c5');
+  const info = wb ? ` · หมายเหตุ ${wb.notes.length} ข้อ · ผู้ลงนาม ${wb.twoSigners ? 2 : 1} คน · สินค้า${wb.periodic ? 'ระบบสิ้นงวด' : 'ระบบต่อเนื่อง'}` : '';
   log((fail ? 'สร้างงบแล้ว แต่มีรายการตรวจไม่ผ่าน — ดูขั้นที่ 4' : 'สร้างงบการเงินเรียบร้อย ✔') + info, fail ? 'bad' : 'ok');
+}
+
+// ================================================================ หมายเหตุเพิ่มเติม (ผู้ใช้เขียนเอง)
+async function ensureCustomNotes(ctx) {
+  if (await sheetExists(ctx, SH.CN)) return;
+  const ws = ctx.workbook.worksheets.add(SH.CN);
+  ws.getRange(MARK_CELL).values = [[MARK]]; ws.getRange(MARK_CELL).format.font.color = '#FFFFFF';
+  const t = C.customNotesTemplate();
+  ws.getRange(`A1:B${t.length}`).values = t;
+  ws.getRange('A1:B200').format.font.name = WORK_FONT;
+  ws.getRange('A1:A2').format.font.color = '#595959';
+  const h = ws.getRange('A4:B4'); h.format.fill.color = '#1F4E78'; h.format.font.color = '#FFFFFF'; h.format.font.bold = true;
+  ws.getRange(`A${C.CN_FIRST}:B200`).format.fill.color = '#FFF2CC';
+  setWidths(ws, { A: 45, B: 110 });
+  ws.freezePanes.freezeRows(4);
+  await ctx.sync();
+}
+
+// ================================================================ ข้อมูลกิจการ / Company profile
+async function readInputValues(ctx) {
+  if (!(await sheetExists(ctx, SH.INP))) return new Map();
+  const v = await usedValues(ctx, SH.INP);
+  const out = new Map();
+  v.slice(1).forEach((r, i) => { const k = String(r[0] ?? '').trim(); if (k) out.set(k, { row: i + 2, value: r[2] }); });
+  return out;
+}
+async function loadProfileFields() {
+  await Excel.run(async ctx => {
+    const m = await readInputValues(ctx);
+    PROFILE_KEYS.forEach(k => { const el = $('p_' + k); if (el && m.has(k) && m.get(k).value !== '') el.value = m.get(k).value; });
+  });
+  if (!$('p_company').value) { const meta = C.detectMeta(tbRows); if (meta.company) $('p_company').value = meta.company; }
+}
+async function saveProfile(extra) {
+  const vals = new Map();
+  PROFILE_KEYS.forEach(k => vals.set(k, $('p_' + k).value.trim()));
+  if (extra) Object.entries(extra).forEach(([k, v]) => { if (v !== '' && v !== undefined) vals.set(k, v); });
+  await Excel.run(async ctx => {
+    const m = await readInputValues(ctx);
+    if (!m.size) { vals.forEach((v, k) => pendingInputs.set(k, v)); return; }
+    const ws = ctx.workbook.worksheets.getItem(SH.INP);
+    vals.forEach((v, k) => {
+      if (!m.has(k)) { pendingInputs.set(k, v); return; }
+      if (v === '' && (k === 'company' || k === 'meetno')) return;
+      ws.getRange(`C${m.get(k).row}`).values = [[v]];
+    });
+    await ctx.sync();
+  });
+  const nm = (vals.get('director2') ? 2 : 1);
+  log(`บันทึกข้อมูลกิจการแล้ว · ผู้ลงนาม ${nm} คน` + (pendingInputs.size ? ' (จะใส่ในงบตอนกดขั้นที่ 4)' : ' — ถ้าเปลี่ยนจำนวนผู้ลงนาม ให้กดขั้นที่ 4 ใหม่'), 'ok');
+  if (vals.get('company') && vals.get('director')) done('c2');
+}
+function fileToBase64(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1]);
+    r.onerror = () => rej(new Error('อ่านไฟล์ไม่ได้'));
+    r.readAsDataURL(file);
+  });
+}
+async function readProfile() {
+  const f = $('profileFile').files[0];
+  if (!f) throw new Error('กรุณาเลือกไฟล์หนังสือรับรองก่อน');
+  if (f.size > 15 * 1024 * 1024) throw new Error('ไฟล์ใหญ่เกิน 15 MB');
+  const mime = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg');
+  log('กำลังให้ AI อ่านหนังสือรับรอง…');
+  const b64 = await fileToBase64(f);
+  const p = C.parseProfile(await callAI(C.profilePrompt(), { mime, b64 }));
+  ['company', 'regno', 'regdate', 'addr1', 'addr2', 'business'].forEach(k => { if (p[k]) $('p_' + k).value = p[k]; });
+  const dl = $('dirList'); dl.innerHTML = '';
+  p.directors.forEach(d => dl.appendChild(new Option(d, d)));
+  if (p.directors[0] && !$('p_director').value) $('p_director').value = p.directors[0];
+  $('signHint').textContent = (p.directors.length ? `กรรมการตามหนังสือรับรอง: ${p.directors.join(', ')}` : '') + (p.signing ? `\nอำนาจลงนาม: ${p.signing}` : '');
+  const extra = {};
+  if (p.par) extra.par = p.par;
+  if (p.shares) extra.regsh = p.shares; else if (p.capital && p.par) extra.regsh = Math.round(p.capital / p.par);
+  await saveProfile(extra);
+  log(`อ่านหนังสือรับรองแล้ว — ตรวจข้อมูลในช่องให้ถูกต้อง แล้วเลือกผู้ลงนาม 1 หรือ 2 คน แล้วกด "บันทึกข้อมูลลงงบ"`, 'ok');
 }
 
 // ================================================================ init
@@ -462,5 +563,7 @@ Office.onReady(info => {
   $('btnMap').onclick = () => guard(buildMapping);
   $('btnAI').onclick = () => guard(aiGroup);
   $('btnFS').onclick = () => guard(generateFS);
-  guard(loadSheets);
+  $('btnProfile').onclick = () => guard(readProfile);
+  $('btnSaveProfile').onclick = () => guard(() => saveProfile());
+  guard(async () => { await loadSheets(); await loadProfileFields(); });
 });

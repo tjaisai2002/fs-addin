@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- แก้ YOUR-GITHUB-NAME ทุกจุดให้เป็นชื่อผู้ใช้ GitHub ของคุณ (ใช้ Find & Replace ใน Notepad) -->
+<!-- แก้ tjaisai2002 ทุกจุดให้เป็นชื่อผู้ใช้ GitHub ของคุณ (ใช้ Find & Replace ใน Notepad) -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
            xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
@@ -11,11 +11,11 @@
   <DefaultLocale>th-TH</DefaultLocale>
   <DisplayName DefaultValue="ออกงบการเงิน"/>
   <Description DefaultValue="แปลงงบทดลองเป็นงบการเงินพร้อมหมายเหตุ ด้วยการจัด Group อัตโนมัติ"/>
-  <IconUrl DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/assets/icon-32.png"/>
-  <HighResolutionIconUrl DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/assets/icon-64.png"/>
-  <SupportUrl DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/"/>
+  <IconUrl DefaultValue="https://tjaisai2002.github.io/fs-addin/assets/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://tjaisai2002.github.io/fs-addin/assets/icon-64.png"/>
+  <SupportUrl DefaultValue="https://tjaisai2002.github.io/fs-addin/"/>
   <AppDomains>
-    <AppDomain>https://YOUR-GITHUB-NAME.github.io</AppDomain>
+    <AppDomain>https://tjaisai2002.github.io</AppDomain>
   </AppDomains>
   <Hosts>
     <Host Name="Workbook"/>
@@ -26,7 +26,7 @@
     </Sets>
   </Requirements>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/taskpane.html"/>
+    <SourceLocation DefaultValue="https://tjaisai2002.github.io/fs-addin/taskpane.html"/>
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
   <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
@@ -72,14 +72,14 @@
     </Hosts>
     <Resources>
       <bt:Images>
-        <bt:Image id="Icon.16" DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/assets/icon-16.png"/>
-        <bt:Image id="Icon.32" DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/assets/icon-32.png"/>
-        <bt:Image id="Icon.80" DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/assets/icon-80.png"/>
+        <bt:Image id="Icon.16" DefaultValue="https://tjaisai2002.github.io/fs-addin/assets/icon-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="https://tjaisai2002.github.io/fs-addin/assets/icon-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="https://tjaisai2002.github.io/fs-addin/assets/icon-80.png"/>
       </bt:Images>
       <bt:Urls>
-        <bt:Url id="Home.Url" DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/"/>
-        <bt:Url id="Commands.Url" DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/commands.html"/>
-        <bt:Url id="Taskpane.Url" DefaultValue="https://YOUR-GITHUB-NAME.github.io/fs-addin/taskpane.html"/>
+        <bt:Url id="Home.Url" DefaultValue="https://tjaisai2002.github.io/fs-addin/"/>
+        <bt:Url id="Commands.Url" DefaultValue="https://tjaisai2002.github.io/fs-addin/commands.html"/>
+        <bt:Url id="Taskpane.Url" DefaultValue="https://tjaisai2002.github.io/fs-addin/taskpane.html"/>
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="ออกงบการเงินพร้อมแล้ว"/>

@@ -29,17 +29,18 @@
   .hint { font-size:11.5px; color:var(--mut); margin-top:6px; line-height:1.45; }
   .chk { display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12.5px; color:#242424; }
   .chk input { margin:0; }
+  .file { border:1px dashed #9cb8d6; border-radius:8px; padding:10px; text-align:center; background:#f3f8fd; margin-top:4px; }
+  .file input { width:100%; font-size:12px; }
   #log { font-size:12px; line-height:1.5; white-space:pre-wrap; }
   .ok { color:var(--ok); } .bad { color:var(--bad); } .mut { color:var(--mut); }
   ul.res { list-style:none; padding:0; margin:6px 0 0; } ul.res li { padding:3px 0; border-bottom:1px dashed #eee; font-size:12px; }
   details summary { cursor:pointer; color:var(--pri); font-size:12.5px; margin-top:6px; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:20px; background:#eef4fb; color:var(--pri-d); font-size:11.5px; margin:2px 2px 0 0; }
 </style>
 </head>
 <body>
 <header>
   <h1>📊 ออกงบการเงิน</h1>
-  <p>งบทดลอง → จัด Group → งบการเงิน + หมายเหตุ</p>
+  <p>งบทดลอง → ข้อมูลกิจการ → จัด Group → งบการเงิน + หมายเหตุ (รูปแบบงบแสงฟ้า)</p>
 </header>
 <main>
   <section class="card" id="c1">
@@ -63,32 +64,67 @@
   </section>
 
   <section class="card" id="c2">
-    <h2><span class="n"><span>2</span></span>จัด Group / Sub Group</h2>
+    <h2><span class="n"><span>2</span></span>ข้อมูลกิจการและผู้ลงนาม</h2>
+    <label>อัปโหลดหนังสือรับรองบริษัท / Company profile (PDF หรือรูป)</label>
+    <div class="file"><input type="file" id="profileFile" accept=".pdf,.png,.jpg,.jpeg,.webp"></div>
+    <button class="sec" id="btnProfile">อ่านข้อมูลจากไฟล์ด้วย AI</button>
+    <div class="hint">ใช้ AI ตามที่ตั้งค่าไว้ด้านล่าง ไฟล์จะถูกส่งไปให้ผู้ให้บริการ AI อ่าน ถ้าไม่อยากส่ง ให้กรอกเองในช่องด้านล่างได้เลย</div>
+    <label>ชื่อกิจการ</label><input type="text" id="p_company">
+    <div class="grid2">
+      <div><label>ทะเบียนเลขที่</label><input type="text" id="p_regno"></div>
+      <div><label>วันที่จดทะเบียน</label><input type="text" id="p_regdate" placeholder="21 กุมภาพันธ์ 2535"></div>
+    </div>
+    <label>ที่อยู่ บรรทัด 1</label><input type="text" id="p_addr1">
+    <label>ที่อยู่ บรรทัด 2</label><input type="text" id="p_addr2">
+    <label>ประกอบกิจการ</label><input type="text" id="p_business">
+    <datalist id="dirList"></datalist>
+    <div class="grid2">
+      <div><label>กรรมการผู้ลงนาม คนที่ 1</label><input type="text" id="p_director" list="dirList"></div>
+      <div><label>คนที่ 2 (ว่าง = ลงนามคนเดียว)</label><input type="text" id="p_director2" list="dirList"></div>
+    </div>
+    <div class="hint" id="signHint"></div>
+    <div class="grid2">
+      <div><label>วันที่ในรายงาน (กรรมการอนุมัติงบ)</label><input type="text" id="p_repdate" placeholder="30 เมษายน 2569"></div>
+      <div><label>ประชุมผู้ถือหุ้นครั้งที่</label><input type="text" id="p_meetno" placeholder="1/2569"></div>
+    </div>
+    <label>วันที่ประชุมสามัญผู้ถือหุ้น (ว่าง = จุดไข่ปลา)</label><input type="text" id="p_agmdate">
+    <button id="btnSaveProfile">บันทึกข้อมูลลงงบ</button>
+    <div class="hint">ข้อมูลจะถูกเก็บในชีต <b>ข้อมูลประกอบ</b> ถ้ายังไม่ได้สร้างงบ จะถูกใส่ให้ตอนกดขั้นที่ 4</div>
+  </section>
+
+  <section class="card" id="c3">
+    <h2><span class="n"><span>3</span></span>จัด Group / Sub Group</h2>
     <button id="btnMap">จัด Group อัตโนมัติ (ตามผังบัญชี)</button>
-    <div class="hint">สร้างชีต <b>Mapping</b> (Group ที่เคยแก้เองจะไม่ถูกทับ) และชีต <b>รายการปรับปรุง</b> สำหรับลง AJE / แยกแสดงรายการ เช่น เงินฝากกับเงินเบิกเกินบัญชี — ลงรายการแล้วกดปุ่มนี้อีกครั้งเพื่อดึงบัญชีใหม่เข้า Mapping</div>
+    <div class="hint">สร้างชีต <b>Mapping</b> (Group ที่เคยแก้เองจะไม่ถูกทับ) และชีต <b>รายการปรับปรุง</b> สำหรับลง AJE / แยกแสดงรายการ — ลงรายการแล้วกดปุ่มนี้อีกครั้งเพื่อดึงบัญชีใหม่เข้า Mapping</div>
+    <label class="chk"><input type="checkbox" id="aiOnlyBlank" checked> ให้ AI จัดเฉพาะแถวที่ช่อง Group ยังว่าง</label>
+    <button class="sec" id="btnAI">🤖 ให้ AI จัด Group</button>
+  </section>
+
+  <section class="card" id="c4">
+    <h2><span class="n"><span>4</span></span>ออกงบการเงิน</h2>
+    <button id="btnFS">สร้างงบการเงิน + หมายเหตุ</button>
+    <div class="hint">ได้ งบฐานะการเงิน · งบกำไรขาดทุน · งบการเปลี่ยนแปลง · หมายเหตุ · ต้นทุน · ขายและบริหาร · ภาษี · ตรวจสอบ (A4 ทุกหน้า)<br>
+      • เลือกซ่อน/แสดงหมายเหตุแต่ละข้อได้ในชีต <b>ข้อมูลประกอบ</b> และเพิ่มหมายเหตุเองในชีต <b>หมายเหตุเพิ่มเติม</b> แล้วกดปุ่มนี้อีกครั้ง เลขข้อและเลขหมายเหตุในหน้างบจะรันใหม่เอง<br>
+      • ค่าที่กรอกไว้จะไม่หายเมื่อกดสร้างใหม่</div>
+  </section>
+
+  <section class="card" id="c5">
+    <h2><span class="n"><span>5</span></span>ตรวจผลลัพธ์</h2>
+    <div id="checks" class="mut">— ยังไม่ได้สร้างงบ —</div>
+    <div class="hint">ดาวน์โหลดไปแก้ต่อในเครื่อง: Excel บนเว็บ → File → Save As → <b>Download a copy</b> (ไฟล์ .xlsx รูปแบบเดิมทุกอย่าง)</div>
+  </section>
+
+  <section class="card">
     <details>
-      <summary>🤖 ให้ AI จัดบัญชีที่ยังว่าง (ไม่บังคับ)</summary>
+      <summary>⚙️ ตั้งค่า AI (ใช้อ่านหนังสือรับรอง และช่วยจัด Group)</summary>
       <div class="grid2">
         <div><label>ผู้ให้บริการ</label><select id="aiProv"><option value="gemini">Google Gemini</option><option value="claude">Anthropic Claude</option></select></div>
         <div><label>Model</label><input type="text" id="aiModel"></div>
       </div>
       <label>API key</label><input type="password" id="aiKey" placeholder="วาง API key">
       <label class="chk"><input type="checkbox" id="aiRemember"> จำ key ไว้ในเครื่องนี้</label>
-      <label class="chk"><input type="checkbox" id="aiOnlyBlank" checked> จัดเฉพาะแถวที่ช่อง Group ยังว่าง</label>
-      <button class="sec" id="btnAI">ให้ AI จัด Group</button>
-      <div class="hint">ส่งให้ AI เฉพาะ <b>รหัสบัญชี ชื่อบัญชี และด้านเดบิต/เครดิต</b> โดยไม่ส่งยอดเงิน ชื่อลูกค้า หรือชื่อเจ้าหนี้รายตัว แล้วตรวจผลที่ AI จัดก่อนออกงบทุกครั้ง</div>
+      <div class="hint">ตอนจัด Group จะส่งไปเฉพาะรหัสบัญชี ชื่อบัญชี และด้านเดบิต/เครดิต ไม่ส่งยอดเงิน</div>
     </details>
-  </section>
-
-  <section class="card" id="c3">
-    <h2><span class="n"><span>3</span></span>ออกงบการเงิน</h2>
-    <button id="btnFS">สร้างงบการเงิน + หมายเหตุ</button>
-    <div class="hint">สร้างตามรูปแบบงบแสงฟ้า: งบฐานะการเงิน · งบกำไรขาดทุน · งบการเปลี่ยนแปลง · หมายเหตุ · ต้นทุน · ขายและบริหาร · ภาษี · ตรวจสอบ ทุกตัวเลขเป็นสูตรตามรหัสบัญชี<br>ครั้งแรกให้ไปกรอกชีต <b>ข้อมูลประกอบ</b> (ช่องเหลือง) แล้วงบจะอัปเดตเอง ค่าที่กรอกไว้จะไม่หายเมื่อกดสร้างใหม่</div>
-  </section>
-
-  <section class="card" id="c4">
-    <h2><span class="n"><span>4</span></span>ตรวจผลลัพธ์</h2>
-    <div id="checks" class="mut">— ยังไม่ได้สร้างงบ —</div>
   </section>
 
   <section class="card"><div id="log" class="mut">พร้อมใช้งาน</div></section>

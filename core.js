@@ -50,9 +50,12 @@
   const SH = {
     INP: 'ข้อมูลประกอบ', AJE: 'รายการปรับปรุง', MAP: 'Mapping',
     BS: 'งบฐานะการเงิน', PL: 'งบกำไรขาดทุน', SCE: 'งบการเปลี่ยนแปลง', NT: 'หมายเหตุ',
-    COGS: 'ต้นทุน', SA: 'ขายและบริหาร', TAX: 'ภาษี', CK: 'ตรวจสอบ',
+    COGS: 'ต้นทุน', SA: 'ขายและบริหาร', TAX: 'ภาษี', CK: 'ตรวจสอบ', CN: 'หมายเหตุเพิ่มเติม',
   };
-  const OUTPUT_ORDER = [SH.BS, SH.PL, SH.SCE, SH.NT, SH.COGS, SH.SA, SH.TAX, SH.CK, SH.INP, SH.AJE, SH.MAP];
+  const OUTPUT_ORDER = [SH.BS, SH.PL, SH.SCE, SH.NT, SH.COGS, SH.SA, SH.TAX, SH.CK, SH.INP, SH.CN, SH.AJE, SH.MAP];
+  // รูปแบบตัวเลข: ติดลบแสดงในวงเล็บเสมอ ศูนย์แสดง "-"
+  const NUMFMT = '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)';
+  const PCTFMT = '0.00_);(0.00);"-"_)';
 
   // ================================================================ helpers
   function mainCode(v) {
@@ -241,39 +244,49 @@
   const gSum = (g, col, sign) => `${sign < 0 ? '-' : ''}SUMIFS(${M}!$${col}:$${col},${M}!$C:$C,"${dq(g)}")`;
   const cSum = (code, col, sign) => `${sign < 0 ? '-' : ''}SUMIFS(${M}!$${col}:$${col},${M}!$A:$A,"${dq(code)}")`;
   const cName = code => `=IFERROR(INDEX(${M}!$B:$B,MATCH("${dq(code)}",${M}!$A:$A,0)),"${dq(code)}")`;
+  const NT_ = q(SH.NT);
+  // เลขหมายเหตุ/นโยบายดึงจากคอลัมน์ช่วยในชีตหมายเหตุ (M = เลขข้อ, N = รหัสหมายเหตุ, B = เลขนโยบาย 3.x)
+  const noteNoF = key => `IFERROR(INDEX(${NT_}!$M:$M,MATCH("${dq(key)}",${NT_}!$N:$N,0)),"")`;
+  const polNoF = key => `IFERROR(INDEX(${NT_}!$B:$B,MATCH("${dq(key)}",${NT_}!$N:$N,0)),"")`;
+  const DOTS = '............................................';
 
   // ================================================================ Inputs sheet
   /**
-   * สร้างชีตข้อมูลประกอบ — เก็บค่าที่ผู้ใช้เคยกรอก (old: Map key -> {c, d})
-   * คืน {rows, ref(key) -> "'ข้อมูลประกอบ'!$C$n", has(key)}
+   * ชีตข้อมูลประกอบ — เก็บค่าที่ผู้ใช้เคยกรอก (old: Map key -> {c, d})
+   * ctx.noteList: [{key, title}] หมายเหตุที่เลือกแสดง/ซ่อนได้, ctx.polList: [{key,title}]
    */
   function buildInputs(ctx, old) {
-    const { accounts, meta, used, ppeCost } = ctx;
+    const { meta, used, ppeCost, noteList, polList } = ctx;
     old = old || new Map();
     const rows = [['key', 'รายการ', 'ค่า (กรอก/แก้ในช่องสีเหลือง)', 'หมายเหตุ / คำอธิบาย']];
     const pos = {};
     const yr = meta.yearBE || 2568;
     const head = t => rows.push(['', t, '', '']);
-    const add = (key, label, def, note) => {
-      const o = old.get(key);
-      rows.push([key, label, o && o.c !== undefined && o.c !== '' ? o.c : def, o && o.d ? o.d : (note || '')]);
+    const val = key => { const o = old.get(key); return o && o.c !== undefined && o.c !== null && o.c !== '' ? o.c : undefined; };
+    const add = (key, label, def, note, forceD) => {
+      const o = old.get(key); const v = val(key);
+      rows.push([key, label, v !== undefined ? v : def, forceD !== undefined ? forceD : (o && o.d ? o.d : (note || ''))]);
       pos[key] = rows.length;
     };
     const capG = BY_KIND.cap.name, salesG = BY_KIND.sales.name, invG = BY_KIND.inv.name;
-    head('ข้อมูลกิจการ (ใช้ในหัวงบ หมายเหตุข้อ 1 และช่องลงชื่อ)');
+    head('ข้อมูลกิจการ (หัวงบ หมายเหตุข้อ 1 และช่องลงชื่อ) — กรอกเองหรือให้ Add-in อ่านจากหนังสือรับรอง');
     add('company', 'ชื่อกิจการ', meta.company || '');
     add('regno', 'ทะเบียนนิติบุคคลเลขที่', '');
     add('regdate', 'วันที่จดทะเบียน', '', 'เช่น 21 กุมภาพันธ์ 2535');
     add('addr1', 'ที่อยู่ (บรรทัด 1)', '');
     add('addr2', 'ที่อยู่ (บรรทัด 2)', '');
     add('business', 'ประกอบกิจการ', '', 'เช่น ขายส่งเครื่องจักรและอุปกรณ์เพื่อใช้ในงานอุตสาหกรรม');
-    add('director', 'ชื่อกรรมการผู้ลงนาม', '', 'ไม่ต้องใส่วงเล็บ');
+    head('ผู้ลงนามในงบการเงิน (1 หรือ 2 คน) — เปลี่ยนจำนวนคนแล้วกดสร้างงบใหม่');
+    add('director', 'กรรมการคนที่ 1', '', 'ไม่ต้องใส่วงเล็บ');
+    add('director2', 'กรรมการคนที่ 2 (ว่างไว้ = ลงนามคนเดียว)', '');
     add('dirtitle', 'ตำแหน่งผู้ลงนาม', 'กรรมการ');
-    head('งวดบัญชี');
+    head('งวดบัญชีและวันที่ในรายงาน');
     add('year', 'ปีบัญชี (พ.ศ.)', yr);
     add('pend', 'วันสิ้นงวด', '31 ธันวาคม');
     add('pbegin', 'วันเริ่มงวด', '1 มกราคม');
-    add('approval', 'ข้อความการอนุมัติงบ (ต่อท้าย "ที่ประชุมสามัญผู้ถือหุ้น")', `ครั้งที่ 1/${yr + 1} เมื่อวันที่ ............................................`);
+    add('repdate', 'วันที่ในรายงาน (วันที่กรรมการอนุมัติให้ออกงบ)', '', 'เช่น 30 เมษายน 2569 — ว่างไว้ = แสดงเป็นจุดไข่ปลา');
+    add('meetno', 'การประชุมสามัญผู้ถือหุ้นครั้งที่', `1/${yr + 1}`);
+    add('agmdate', 'วันที่ประชุมสามัญผู้ถือหุ้น', '', 'ว่างไว้ = แสดงเป็นจุดไข่ปลา');
     head('ทุนเรือนหุ้น');
     add('par', 'มูลค่าหุ้นละ (บาท)', 100);
     add('paidsh', 'จำนวนหุ้นที่ออกและชำระแล้ว', `=ROUND(${gSum(capG, 'E', -1)}/C${rows.length},0)`);
@@ -285,14 +298,8 @@
     }
     if (used.has(BY_KIND.loan.name) || used.has(BY_KIND.hp.name)) {
       head('ส่วนที่ถึงกำหนดชำระภายในหนึ่งปี (จากตารางผ่อนชำระ)');
-      if (used.has(BY_KIND.loan.name)) {
-        add('loancur', `เงินกู้ยืมระยะยาวจากสถาบันการเงิน ${yr}`, 0);
-        add('loanprv', `เงินกู้ยืมระยะยาวจากสถาบันการเงิน ${yr - 1}`, 0);
-      }
-      if (used.has(BY_KIND.hp.name)) {
-        add('hpcur', `หนี้สินตามสัญญาเช่าซื้อ (สุทธิดอกเบี้ย) ${yr}`, 0);
-        add('hpprv', `หนี้สินตามสัญญาเช่าซื้อ (สุทธิดอกเบี้ย) ${yr - 1}`, 0);
-      }
+      if (used.has(BY_KIND.loan.name)) { add('loancur', `เงินกู้ยืมระยะยาวจากสถาบันการเงิน ${yr}`, 0); add('loanprv', `เงินกู้ยืมระยะยาวจากสถาบันการเงิน ${yr - 1}`, 0); }
+      if (used.has(BY_KIND.hp.name)) { add('hpcur', `หนี้สินตามสัญญาเช่าซื้อ (สุทธิดอกเบี้ย) ${yr}`, 0); add('hpprv', `หนี้สินตามสัญญาเช่าซื้อ (สุทธิดอกเบี้ย) ${yr - 1}`, 0); }
     }
     head(`งบกำไรขาดทุนปี ${yr - 1} (กรอกจากงบการเงินปีก่อนที่ยื่นแล้ว)`);
     add('py_sales', 'รายได้จากการขาย', 0);
@@ -304,7 +311,13 @@
     add('py_tax', 'ค่าใช้จ่ายภาษีเงินได้', 0);
     if (ppeCost.length) {
       head('อายุการให้ประโยชน์ (ปี) — แสดงในนโยบายการบัญชีเรื่องที่ดิน อาคาร และอุปกรณ์');
-      ppeCost.forEach(a => { if (!/ที่ดิน$|^ที่ดิน\b|งานระหว่าง/.test(a.name)) add('dep_' + a.code, a.name, '', 'ว่างไว้ = ไม่แสดงในตาราง'); });
+      ppeCost.forEach(a => { if (!/^ที่ดิน|งานระหว่าง/.test(a.name)) add('dep_' + a.code, a.name, '', 'ว่างไว้ = ไม่แสดงในตาราง'); });
+    }
+    head('หมายเหตุประกอบงบการเงิน — เลือก ใช่/ไม่ใช่ แล้วกดสร้างงบใหม่ (เลขข้อและเลขในหน้างบจะรันใหม่เอง)');
+    noteList.forEach(n => add('show_' + n.key, n.title, 'ใช่', '', ''));
+    if (polList.length) {
+      head('นโยบายการบัญชี (ข้อย่อยของหมายเหตุนโยบายการบัญชี)');
+      polList.forEach(n => add('show_' + n.key, n.title, 'ใช่', '', ''));
     }
     head('การคำนวณภาษีเงินได้ — รายการปรับปรุงเพิ่มเติม (คอลัมน์ D = คำอธิบาย)');
     for (let i = 1; i <= 4; i++) add('taxadd' + i, `บวก รายการอื่น ${i}`, 0, '');
@@ -315,17 +328,40 @@
     return { rows, ref, refD, has: k => !!pos[k], pos };
   }
 
+  /** ชีตหมายเหตุเพิ่มเติม (ผู้ใช้เขียนเอง): A = หัวข้อ (ขึ้นข้อใหม่), B = ข้อความ 1 แถวต่อ 1 บรรทัด */
+  const CN_FIRST = 5;
+  function customNotesTemplate() {
+    return [
+      ['หมายเหตุเพิ่มเติม — พิมพ์หัวข้อในคอลัมน์ A เพื่อขึ้นหมายเหตุข้อใหม่ แล้วพิมพ์ข้อความในคอลัมน์ B ทีละบรรทัด', ''],
+      ['หมายเหตุที่เพิ่มจะแทรกก่อน "เหตุการณ์ภายหลังรอบระยะเวลารายงาน" และรันเลขข้อให้อัตโนมัติ (กดสร้างงบใหม่หลังแก้)', ''],
+      ['', ''],
+      ['หัวข้อหมายเหตุ', 'ข้อความ (1 แถว = 1 บรรทัด)'],
+    ];
+  }
+  function parseCustomNotes(rows) {
+    const out = []; let cur = null;
+    (rows || []).slice(CN_FIRST - 1).forEach(r => {
+      const t = String((r || [])[0] ?? '').trim(), l = String((r || [])[1] ?? '');
+      if (t) { cur = { title: t, lines: [] }; out.push(cur); if (l.trim()) cur.lines.push(l); }
+      else if (cur && l.trim()) cur.lines.push(l);
+    });
+    return out;
+  }
+
   // ================================================================ page layout engine
+  const STMT_FONT = { name: 'AngsanaUPC', size: 16, rowHeight: 24.75 };
+  const MARGINS = { left: 0.75, right: 0.59, top: 0.59, bottom: 0.59, header: 0.51, footer: 0.51 }; // นิ้ว ตามแทมเพลต
+  const colPx = w => Math.floor(w * 7 + 5);
   /**
    * cell value: string | number | function(R) -> string  (R(id) = เลขแถว, R.sum(col, ids) = สูตร SUM แบบช่วงต่อเนื่อง)
-   * row: { id?, c: {A: v, ...}, s: {A: 'b u c', ...}, h? }
-   * block: { rows, title?, caption?, newPage?, keep?, contRows? (แถวหัวตารางที่ต้องซ้ำเมื่อขึ้นหน้าใหม่) }
+   * row: { id?, c: {A: v}, s: {A: 'b u c num bt bb bd'}, merge?: [c1,c2] }
+   * block: { rows, title?, caption?, newPage?, keep?, gap?, contRows? }
    */
   function layout(spec) {
     const P = spec.pageRows || 34;
     const out = new Map(); const merges = []; const breaks = [];
     let page = -1, cursor = 0, pageTitle = '', pageCaption = '';
-    const put = (absRow, row) => { out.set(absRow, row); };
+    const put = (absRow, row) => { const old = out.get(absRow); if (old) { Object.assign(old.c, row.c || {}); Object.assign(old.s, row.s || {}); } else out.set(absRow, { c: Object.assign({}, row.c || {}), s: Object.assign({}, row.s || {}), id: row.id }); };
     const startPage = (title, caption, cont) => {
       page++; const base = page * P;
       if (page > 0) breaks.push(base);
@@ -336,19 +372,19 @@
     };
     const lastContent = () => page * P + spec.contentEnd;
     const ids = {};
-    (spec.blocks || []).forEach((b, bi) => {
+    (spec.blocks || []).forEach(b => {
       const title = b.title || pageTitle || spec.title;
       if (page < 0 || b.newPage || (b.title && b.title !== pageTitle)) startPage(title, b.caption, false);
       else if (b.caption && b.caption !== pageCaption) startPage(title, b.caption, false);
       const rows = b.rows.filter(Boolean);
       const capacity = spec.contentEnd - spec.contentStart + 1;
       const need = rows.length + (b.gap ? 1 : 0);
-      if (cursor + need - 1 > lastContent() && (b.keep !== false) && need <= capacity) startPage(pageTitle, pageCaption, true);
+      if (cursor + need - 1 > lastContent() && b.keep !== false && need <= capacity) startPage(pageTitle, pageCaption, true);
       if (b.gap && cursor > page * P + spec.contentStart) cursor++;
-      rows.forEach((r, i) => {
+      rows.forEach(r => {
         if (cursor > lastContent()) {
           startPage(pageTitle, pageCaption, true);
-          (b.contRows || []).forEach(cr => { put(cursor, Object.assign({}, cr, { id: undefined })); cursor++; });
+          (b.contRows || []).forEach(cr => { put(cursor, Object.assign({}, cr, { id: undefined })); if (cr.merge) merges.push(`${cr.merge[0]}${cursor}:${cr.merge[1]}${cursor}`); cursor++; });
         }
         put(cursor, r);
         if (r.id) ids[r.id] = cursor;
@@ -357,8 +393,9 @@
       });
     });
     const R = id => { if (!(id in ids)) throw new Error(`${spec.name}: ไม่พบแถว ${id}`); return ids[id] + 1; };
+    R.has = id => id in ids;
     R.sum = (col, list) => {
-      const rs = list.map(R).sort((a, b) => a - b);
+      const rs = list.filter(x => x in ids).map(R).sort((a, b) => a - b);
       if (!rs.length) return '0';
       const parts = []; let s = rs[0], p = rs[0];
       for (let i = 1; i <= rs.length; i++) {
@@ -368,57 +405,60 @@
       }
       return `SUM(${parts.join(',')})`;
     };
-    // resolve functions
-    const cells = []; // [row1, col, value, style]
+    const cells = [];
     [...out.keys()].sort((a, b) => a - b).forEach(k => {
       const row = out.get(k);
-      const cols = new Set([...Object.keys(row.c || {}), ...Object.keys(row.s || {})]);
-      cols.forEach(col => {
-        let v = row.c ? row.c[col] : undefined;
+      new Set([...Object.keys(row.c), ...Object.keys(row.s)]).forEach(col => {
+        let v = row.c[col];
         if (typeof v === 'function') v = v(R);
-        cells.push([k + 1, col, v === undefined ? null : v, (row.s && row.s[col]) || '']);
+        cells.push([k + 1, col, v === undefined ? null : v, row.s[col] || '']);
       });
     });
     const lastRow = (page + 1) * P;
-    return { name: spec.name, cells, merges: merges.map(m => m.replace(/(\d+)/g, (x) => String(+x + 1))).map(fixMerge), breaks: breaks.map(b => b), lastRow, widths: spec.widths, printCols: spec.printCols, font: spec.font, ids: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v + 1])), R };
+    const hOf = off => (spec.smallRows || [3, 4]).includes(off) ? 7.5 : spec.font.rowHeight;
+    const heights = Array.from({ length: lastRow }, (_, i) => hOf(i % P));
+    // ย่อให้ 1 หน้าในไฟล์ = 1 แผ่น A4 พอดี (กว้างและสูง)
+    const lastC = colNum(spec.printCols);
+    let wPx = 0; for (let c = 1; c <= lastC; c++) wPx += colPx((spec.widths || {})[colLetter(c)] ?? 8.43);
+    const pageH = heights.slice(0, P).reduce((a, b) => a + b, 0);
+    const availW = 595.3 - (MARGINS.left + MARGINS.right) * 72, availH = 841.9 - (MARGINS.top + MARGINS.bottom) * 72;
+    const scale = Math.max(10, Math.min(100, Math.floor(Math.min(availW / (wPx * 0.75), availH / pageH) * 100)));
+    return { name: spec.name, cells, merges: merges.map(m => m.replace(/(\d+)/g, x => String(+x + 1))), breaks, lastRow, heights, scale, margins: MARGINS,
+      widths: spec.widths, printCols: spec.printCols, hiddenCols: spec.hiddenCols || [], font: spec.font, ids: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v + 1])) };
   }
-  function fixMerge(m) { return m; }
 
   // ---------------------------------------------------------------- common header / footer
-  const STMT_FONT = { name: 'AngsanaUPC', size: 16, rowHeight: 23.25 };
-  function titleRows(put, merges, base, lastCol, lines, styleExtra) {
+  function titleRows(put, merges, base, lastCol, lines) {
     lines.forEach((t, i) => {
       if (t === null) return;
-      put(base + i, { c: { A: t }, s: { A: 'c ' + (styleExtra || '') } });
+      put(base + i, { c: { A: t }, s: { A: 'c' } });
       merges.push(`A${base + i}:${lastCol}${base + i}`);
     });
+    // เส้นใต้หัวรายงาน (แถว 4 ของทุกหน้า) ยาวเต็มความกว้างหน้า
+    const s = {}; for (let c = 1; c <= colNum(lastCol); c++) s[colLetter(c)] = 'bb';
+    put(base + 3, { c: {}, s });
   }
 
   // ================================================================ BUILD WORKBOOK
   /**
-   * accounts: [{code,name,group,cur,prv,dr,cr}] (ค่ามาจาก Mapping ที่คำนวณแล้ว ใช้ตัดสินใจว่าบรรทัด/บัญชีไหนต้องแสดง)
-   * meta: {company, yearBE}
-   * oldInputs: Map key -> {c, d}
+   * accounts: [{code,name,group,cur,prv,dr,cr}] ค่าจาก Mapping (ใช้ตัดสินใจว่าบรรทัด/บัญชีไหนต้องแสดง)
+   * meta: {company, yearBE} · oldInputs: Map key -> {c, d} · customNotes: [{title, lines}]
    */
-  function buildWorkbook(accounts, meta, oldInputs) {
+  function buildWorkbook(accounts, meta, oldInputs, customNotes) {
+    oldInputs = oldInputs || new Map(); customNotes = customNotes || [];
     const inGroup = g => accounts.filter(a => a.group === g);
     const present = a => nz(a.cur) || nz(a.prv);
     const used = new Set(accounts.filter(a => GROUP_BY_NAME[a.group] && present(a)).map(a => a.group));
-    // กลุ่มกำไรขาดทุนแสดงเสมอ / ทุน + กำไรสะสมแสดงเสมอ
     const ppeAll = inGroup(BY_KIND.ppe.name).filter(present);
     const isAccum = a => /ค่าเสื่อมราคาสะสม|ค่าตัดจำหน่ายสะสม|ค่าเผื่อการด้อยค่า/.test(a.name);
     const ppeCost = ppeAll.filter(a => !isAccum(a));
     const ppeAccum = ppeAll.filter(isAccum);
-    const ctx = { accounts, meta, used, ppeCost };
-    const INP = buildInputs(ctx, oldInputs);
-    const I = INP.ref;
-    const YR = I('year');
-    const yCur = `${YR}`, yPrv = `(${YR}-1)`;
-    const companyF = `=${I('company')}`;
+    const shown = key => { const o = oldInputs.get('show_' + key); return !(o && String(o.c).trim() === 'ไม่ใช่'); };
+    const oldVal = key => { const o = oldInputs.get(key); return o ? String(o.c ?? '').trim() : ''; };
 
-    // ---------- policies & note numbering (ก่อน layout เพื่อให้งบอ้างเลขหมายเหตุได้)
-    const policies = [];
-    const pol = (key, title, lines, extra) => policies.push({ key, title, lines, extra });
+    // ---------- รายการนโยบาย & หมายเหตุทั้งหมดที่เป็นไปได้
+    const policiesAll = [];
+    const pol = (key, title, lines, extra) => policiesAll.push({ key: 'pol_' + key, title, lines, extra });
     pol('rev', 'การบันทึกรายได้และค่าใช้จ่าย', [
       'รายได้จากการขายสินค้ารับรู้ ณ วันที่มีการส่งมอบสินค้าให้กับลูกค้า และรายได้จากการให้บริการรับรู้เมื่อได้ให้บริการแล้ว',
       'รายได้อื่น ต้นทุนที่เกี่ยวข้องและค่าใช้จ่าย รับรู้ตามเกณฑ์คงค้างในงบกำไรหรือขาดทุนเมื่อเกิดขึ้น']);
@@ -450,44 +490,72 @@
       'รอตัดบัญชีแสดงหักจากหนี้สินตามสัญญาเช่าซื้อ และทยอยรับรู้เป็นค่าใช้จ่ายตลอดอายุสัญญา']);
     if (used.has(BY_KIND.loan.name)) pol('loan', 'เงินกู้ยืม', [
       'เงินกู้ยืมแสดงด้วยเงินต้นคงค้าง และรับรู้ดอกเบี้ยเป็นค่าใช้จ่ายตามเกณฑ์คงค้าง']);
-    const polNo = {}; policies.forEach((p, i) => { polNo[p.key] = `3.${i + 1}`; });
+    const groupNotesAll = GROUPS.filter(g => BS_SECS.includes(g.sec) && used.has(g.name) && !['inv', 'cap', 'prem', 'res', 're', 'cit'].includes(g.kind));
+    const noteListAll = [
+      { key: 'gen', title: 'ข้อมูลทั่วไป' }, { key: 'basis', title: 'หลักเกณฑ์ในการจัดทำงบการเงิน' }, { key: 'pol', title: 'สรุปนโยบายการบัญชีที่สำคัญ' },
+      ...groupNotesAll.map(g => ({ key: 'g:' + g.name, title: g.name, g })),
+      ...customNotes.map((c, i) => ({ key: 'cn' + (i + 1) + ':' + c.title, title: c.title + ' (หมายเหตุเพิ่มเติม)', custom: c })),
+      { key: 'after', title: 'เหตุการณ์ภายหลังรอบระยะเวลารายงาน' }, { key: 'appr', title: 'การอนุมัติงบการเงิน' },
+    ];
+    const notes = noteListAll.filter(n => shown(n.key));
+    const policies = shown('pol') ? policiesAll.filter(p => shown(p.key)) : [];
+    const noteShown = key => notes.some(n => n.key === key);
+    const two = oldVal('director2') !== '';
 
-    const noteGroups = GROUPS.filter(g => BS_SECS.includes(g.sec) && used.has(g.name) &&
-      !['inv', 'cap', 'prem', 'res', 're', 'cit'].includes(g.kind));
-    const noteNo = {}; let nn = 3;
-    noteGroups.forEach(g => { noteNo[g.name] = ++nn; });
-    const extraNotes = ['เหตุการณ์ภายหลังรอบระยะเวลารายงาน', 'การอนุมัติงบการเงิน'];
+    const ctx = { accounts, meta, used, ppeCost, noteList: noteListAll, polList: policiesAll };
+    const INP = buildInputs(ctx, oldInputs);
+    const I = INP.ref;
+    const YR = I('year');
+    const companyF = `=${I('company')}`;
+    const dateOr = k => `IF(${I(k)}="","${DOTS}",${I(k)})`;
+
+    // ---------- อ้างเลขหมายเหตุในหน้างบ (เป็นสูตร → รันใหม่เองเมื่อหมายเหตุเปลี่ยน)
     const noteRef = g => {
       const parts = [];
-      if (g.kind === 'inv' && polNo.inv) parts.push(polNo.inv);
-      if (g.kind === 'ppe' && polNo.ppe) parts.push(polNo.ppe);
-      if (noteNo[g.name]) parts.push(noteNo[g.name]);
-      return parts.length === 1 && typeof parts[0] === 'number' ? parts[0] : parts.join(' , ');
+      if (g.kind === 'inv' && policies.some(p => p.key === 'pol_inv')) parts.push(polNoF('pol_inv'));
+      if (g.kind === 'ppe' && policies.some(p => p.key === 'pol_ppe')) parts.push(polNoF('pol_ppe'));
+      if (noteShown('g:' + g.name)) parts.push(noteNoF('g:' + g.name));
+      if (!parts.length) return '';
+      if (parts.length === 1) return '=' + parts[0];
+      return `=${parts[0]}&" , "&${parts[1]}`;
     };
+    const polRef = key => policies.some(p => p.key === key) ? '=' + polNoF(key) : '';
 
     const sheets = {};
+    // ---------- ช่องลงชื่อ: 1 คนกึ่งกลาง / 2 คนซ้าย-ขวา
     const sig = (put, merges, base, lastCol, r1) => {
-      put(base + r1, { c: { A: `="        ลงชื่อ................................................................"&${I('dirtitle')}` }, s: { A: 'c' } });
-      put(base + r1 + 1, { c: { A: `="( "&${I('director')}&" )"` }, s: { A: 'c' } });
-      merges.push(`A${base + r1}:${lastCol}${base + r1}`, `A${base + r1 + 1}:${lastCol}${base + r1 + 1}`);
+      const line = `"ลงชื่อ......................................................"&${I('dirtitle')}`;
+      if (!two) {
+        put(base + r1, { c: { A: `="        ลงชื่อ................................................................"&${I('dirtitle')}` }, s: { A: 'c' } });
+        put(base + r1 + 1, { c: { A: `="( "&${I('director')}&" )"` }, s: { A: 'c' } });
+        merges.push(`A${base + r1}:${lastCol}${base + r1}`, `A${base + r1 + 1}:${lastCol}${base + r1 + 1}`);
+        return;
+      }
+      const n = colNum(lastCol); const midL = colLetter(Math.ceil(n / 2)), midR = colLetter(Math.ceil(n / 2) + 1);
+      put(base + r1, { c: { A: '=' + line, [midR]: '=' + line }, s: { A: 'c', [midR]: 'c' } });
+      put(base + r1 + 1, { c: { A: `="( "&${I('director')}&" )"`, [midR]: `="( "&${I('director2')}&" )"` }, s: { A: 'c', [midR]: 'c' } });
+      merges.push(`A${base + r1}:${midL}${base + r1}`, `${midR}${base + r1}:${lastCol}${base + r1}`, `A${base + r1 + 1}:${midL}${base + r1 + 1}`, `${midR}${base + r1 + 1}:${lastCol}${base + r1 + 1}`);
     };
     const FOOTNOTE = 'หมายเหตุประกอบงบการเงินเป็นส่วนหนึ่งของงบการเงินนี้';
     const dateAt = `="ณ  วันที่  "&${I('pend')}&"  "&${YR}`;
     const dateFor = `="สำหรับปีสิ้นสุดวันที่ "&${I('pend')}&" "&${YR}`;
+    const approvalF = `="งบการเงินนี้ได้รับอนุมัติจากที่ประชุมสามัญผู้ถือหุ้นครั้งที่ "&${I('meetno')}&" เมื่อวันที่ "&${dateOr('agmdate')}`;
 
-    // statement page spec (BS / PL / SCE)
+    // statement page spec (BS / PL)
     const stmtSpec = (name, title, dateLine, opts) => Object.assign({
-      name, title, pageRows: 34, contentStart: 7, contentEnd: 25, font: STMT_FONT,
-      widths: { A: 5.3, B: 6, C: 6.1, D: 41.6, E: 7.9, F: 15.5, G: 1.4, H: 15.5, I: 3, J: 14, K: 14 }, printCols: 'H',
-      header: (base, h) => {
+      name, title, pageRows: 34, contentStart: 9, contentEnd: 24, font: STMT_FONT,
+      widths: { A: 5.3, B: 6, C: 6.1, D: 41.6, E: 7.9, F: 16, G: 1.4, H: 16, I: 3, J: 12, K: 12, L: 12 }, printCols: 'H',
+      yearRow: 8,
+      header(base, h) {
         titleRows(h.put, h.merges, base, 'H', [companyF, h.title, dateLine]);
-        if (h.caption) { h.put(base + 4, { c: { A: h.caption }, s: { A: 'c u' } }); h.merges.push(`A${base + 4}:H${base + 4}`); }
-        h.put(base + 5, { c: { F: 'บาท' }, s: { F: 'c bb', G: 'bb', H: 'bb' } });
-        h.merges.push(`F${base + 5}:H${base + 5}`);
-        h.put(base + 6, { c: { E: 'หมายเหตุ', F: `=${YR}`, H: `=${YR}-1` }, s: { E: 'c u', F: 'c bb int', H: 'c bb int' } });
+        if (h.caption) { h.put(base + 6, { c: { A: h.caption }, s: { A: 'c u' } }); h.merges.push(`A${base + 6}:H${base + 6}`); }
+        const yr = this.yearRow;
+        h.put(base + yr - 1, { c: { F: 'บาท' }, s: { F: 'c bb', G: 'bb', H: 'bb' } });
+        h.merges.push(`F${base + yr - 1}:H${base + yr - 1}`);
+        h.put(base + yr, { c: { E: 'หมายเหตุ', F: `=${YR}`, H: `=${YR}-1` }, s: { E: 'c u', F: 'c bb int', H: 'c bb int' } });
       },
-      footer: (base, f) => {
-        f.put(base + 27, { c: { B: `="งบการเงินนี้ได้รับอนุมัติจากที่ประชุมสามัญผู้ถือหุ้น"&${I('approval')}` } });
+      footer(base, f) {
+        f.put(base + 26, { c: { B: approvalF } });
         sig(f.put, f.merges, base, 'H', 30);
         f.put(base + 33, { c: { B: FOOTNOTE } });
       },
@@ -496,61 +564,59 @@
     const amtRow = (label, labelCol, cur, prv, opt) => {
       opt = opt || {};
       const c = { [labelCol]: label }; const s = {};
-      if (opt.note !== undefined && opt.note !== '') { c.E = opt.note; s.E = 'c'; }
+      if (opt.note) { c.E = opt.note; s.E = 'c'; }
       if (cur !== undefined) { c.F = cur; s.F = 'num ' + (opt.fs || ''); }
       if (prv !== undefined) { c.H = prv; s.H = 'num ' + (opt.fs || ''); }
+      if (opt.gs) s.G = opt.gs;
       if (opt.ls) s[labelCol] = opt.ls;
       return { id: opt.id, c, s };
     };
+    const addStyle = (row, cols, tok) => cols.forEach(c => { row.s[c] = ((row.s[c] || '') + ' ' + tok).trim(); });
 
-    // ===================================================== ต้นทุน (COGS schedule)
+    function schedSpec(name, title, blocks, amtCol) {
+      return {
+        name, title, blocks, pageRows: 34, contentStart: 8, contentEnd: 32, font: STMT_FONT,
+        widths: { A: 3.4, B: 6, C: 9.1, D: 9.1, E: 9.1, F: 7.4, G: 9.1, H: 10.4, I: 16, J: 3, K: 16 }, printCols: 'K',
+        header: (base, h) => {
+          titleRows(h.put, h.merges, base, 'K', [companyF, h.title, dateFor]);
+          h.put(base + 6, { c: { [amtCol]: 'บาท' }, s: { [amtCol]: 'c bb' } });
+        },
+      };
+    }
+
+    // ===================================================== ต้นทุน
     const cogsRank = a => /ซื้อสินค้า|ซื้อวัตถุดิบ|^ซื้อ/.test(a.name) ? 0 : (/ค่าเสื่อมราคา/.test(a.name) ? 2 : 1);
     const cogsAcc = inGroup('ต้นทุนขาย').filter(a => nz(a.cur)).map((a, i) => [a, i]).sort((x, y) => cogsRank(x[0]) - cogsRank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const invG = BY_KIND.inv.name;
     const invAcc = inGroup(invG);
     const invCurTB = invAcc.reduce((s, a) => s + a.cur, 0), invPrvTB = invAcc.reduce((s, a) => s + a.prv, 0);
-    const invMoved = invAcc.some(a => nz(a.dr) || nz(a.cr)) || (nz(invCurTB - invPrvTB));
+    const invMoved = invAcc.some(a => nz(a.dr) || nz(a.cr)) || nz(invCurTB - invPrvTB);
     const periodic = used.has(invG) && !invMoved;
     {
-      const blocks = []; const rows = [];
+      const rows = [];
       if (periodic) {
         rows.push({ id: 'open', c: { A: 'สินค้าคงเหลือต้นปี', K: `=${gSum(invG, 'F', 1)}` }, s: { K: 'num' } });
         rows.push({ c: { A: 'ซื้อสินค้าสุทธิ :-' } });
-      } else {
-        rows.push({ c: { A: 'ต้นทุนขาย ประกอบด้วย :-' } });
-      }
+      } else rows.push({ c: { A: 'ต้นทุนขาย ประกอบด้วย :-' } });
       const ids = [];
       cogsAcc.forEach((a, i) => {
         const id = 'c' + i; ids.push(id);
         rows.push({ id, c: { B: i === 0 && periodic ? 'บวก' : '', C: cName(a.code), I: `=${cSum(a.code, 'E', 1)}` }, s: { B: periodic ? 'u' : '', I: 'num' } });
       });
       if (!ids.length) { rows.push({ id: 'c0', c: { C: '-', I: 0 }, s: { I: 'num' } }); ids.push('c0'); }
-      const lastId = ids[ids.length - 1];
-      rows[rows.length - 1].c.K = R => `=${R.sum('I', ids)}`; rows[rows.length - 1].s.K = 'num';
-      rows[rows.length - 1].s.I = 'num bb';
+      const lastId = ids[ids.length - 1]; const lr = rows[rows.length - 1];
+      lr.c.K = R => `=${R.sum('I', ids)}`; lr.s.K = 'num bb'; lr.s.I = 'num bb';
       if (periodic) {
-        rows.push({ id: 'avail', c: { B: 'สินค้าที่มีเพื่อขาย', K: R => `=K${R('open')}+K${R(lastId)}` }, s: { K: 'num bt' } });
-        rows.push({ id: 'end', c: { B: 'หัก', C: 'สินค้าคงเหลือปลายปี', K: `=${I('invend')}` }, s: { B: 'u', K: 'num bb' } });
-        rows.push({ id: 'cogs', c: { A: 'ต้นทุนขาย', K: R => `=K${R('avail')}-K${R('end')}` }, s: { A: 'b', K: 'num bd' } });
+        rows.push({ id: 'avail', c: { B: 'สินค้าที่มีเพื่อขาย', K: R => `=K${R('open')}+K${R(lastId)}` }, s: { K: 'num' } });
+        rows.push({ id: 'end', c: { B: 'หัก ', C: 'สินค้าคงเหลือปลายปี', K: `=${I('invend')}` }, s: { B: 'u', K: 'num bb' } });
+        rows.push({ id: 'cogs', c: { A: 'ต้นทุนขาย', K: R => `=K${R('avail')}-K${R('end')}` }, s: { K: 'num bt bd' } });
       } else {
-        if (used.has(invG)) rows.push({ id: 'adj', c: { B: 'บวก (หัก)', C: 'ผลต่างสินค้าคงเหลือจากการตรวจนับ', K: `=${gSum(invG, 'E', 1)}-${I('invend')}` }, s: { K: 'num' } });
-        rows.push({ id: 'cogs', c: { A: 'ต้นทุนขาย', K: R => `=K${R(lastId)}` + (used.has(invG) ? `+K${R('adj')}` : '') }, s: { A: 'b', K: 'num bt bd' } });
+        if (used.has(invG)) rows.push({ id: 'adj', c: { B: 'บวก (หัก)', C: 'ผลต่างสินค้าคงเหลือจากการตรวจนับ', K: `=${gSum(invG, 'E', 1)}-${I('invend')}` }, s: { B: 'u', K: 'num bb' } });
+        rows.push({ id: 'cogs', c: { A: 'ต้นทุนขาย', K: R => `=K${R(lastId)}` + (used.has(invG) ? `+K${R('adj')}` : '') }, s: { K: 'num bt bd' } });
       }
-      blocks.push({ rows, title: 'รายละเอียดต้นทุนขาย' });
-      sheets.COGS = layout(schedSpec(SH.COGS, 'รายละเอียดต้นทุนขาย', blocks, 'K'));
+      sheets.COGS = layout(schedSpec(SH.COGS, 'รายละเอียดต้นทุนขาย', [{ rows, title: 'รายละเอียดต้นทุนขาย' }], 'K'));
     }
     const COGS_REF = `${q(SH.COGS)}!$K$${sheets.COGS.ids.cogs}`;
-
-    function schedSpec(name, title, blocks, amtCol) {
-      return {
-        name, title, blocks, pageRows: 34, contentStart: 6, contentEnd: 32, font: STMT_FONT,
-        widths: { A: 3.4, B: 6, C: 9.1, D: 9.1, E: 9.1, F: 7.4, G: 9.1, H: 10.4, I: 15, J: 3, K: 15, L: 3, M: 16 }, printCols: 'K',
-        header: (base, h) => {
-          titleRows(h.put, h.merges, base, 'K', [companyF, h.title, dateFor]);
-          h.put(base + 4, { c: { [amtCol]: 'บาท' }, s: { [amtCol]: 'c bb' } });
-        },
-      };
-    }
 
     // ===================================================== ขายและบริหาร
     const mergeDep = list => {
@@ -565,19 +631,19 @@
       const blocks = [];
       const mk = (g, title, head) => {
         const items = mergeDep(inGroup(g).filter(a => nz(a.cur)));
-        const rows = [{ c: { A: head } }];
-        const ids = [];
-        items.forEach((it, i) => {
-          const id = g + i; ids.push(id);
-          rows.push({ id, c: { B: it.label || cName(it.codes[0]), I: '=' + it.codes.map(c => cSum(c, 'E', 1)).join('+') }, s: { I: 'num' } });
-        });
+        const rows = [{ c: { A: head } }]; const ids = [];
+        items.forEach((it, i) => { const id = g + i; ids.push(id); rows.push({ id, c: { B: it.label || cName(it.codes[0]), I: '=' + it.codes.map(c => cSum(c, 'E', 1)).join('+') }, s: { I: 'num' } }); });
         if (!ids.length) { rows.push({ id: g + '0', c: { B: '-', I: 0 }, s: { I: 'num' } }); ids.push(g + '0'); }
+        rows[rows.length - 1].s.I = 'num bb';
         rows.push({ id: 'tot_' + g, c: { C: 'รวม', I: R => `=${R.sum('I', ids)}` }, s: { I: 'num bt bd' } });
         blocks.push({ rows, title, keep: false, contRows: [{ c: { A: head.replace(' ประกอบด้วย :-', ' (ต่อ) ประกอบด้วย :-') } }] });
       };
       mk('ค่าใช้จ่ายในการขาย', 'รายละเอียดค่าใช้จ่ายในการขาย', 'ค่าใช้จ่ายในการขาย ประกอบด้วย :-');
       mk('ค่าใช้จ่ายในการบริหาร', 'รายละเอียดค่าใช้จ่ายในการบริหาร', 'ค่าใช้จ่ายในการบริหาร ประกอบด้วย :-');
-      sheets.SA = layout(schedSpec(SH.SA, 'รายละเอียดค่าใช้จ่ายในการขาย', blocks, 'I'));
+      const sp = schedSpec(SH.SA, 'รายละเอียดค่าใช้จ่ายในการขาย', blocks, 'I');
+      sp.widths = { A: 5.7, B: 6.9, C: 6.7, D: 9.1, E: 25.3, F: 14.4, G: 2.1, H: 13.3, I: 16 }; sp.printCols = 'I';
+      sp.header = (base, h) => { titleRows(h.put, h.merges, base, 'I', [companyF, h.title, dateFor]); h.put(base + 6, { c: { I: 'บาท' }, s: { I: 'c bb' } }); };
+      sheets.SA = layout(sp);
     }
     const SELL_REF = `${q(SH.SA)}!$I$${sheets.SA.ids['tot_ค่าใช้จ่ายในการขาย']}`;
     const ADM_REF = `${q(SH.SA)}!$I$${sheets.SA.ids['tot_ค่าใช้จ่ายในการบริหาร']}`;
@@ -585,26 +651,25 @@
     // ===================================================== งบกำไรขาดทุน
     {
       const rows = [];
-      const pct = (id) => ({ I: R => `=IFERROR(F${R(id)}*100/F$${R('trev')},0)`, J: R => `=IFERROR(H${R(id)}*100/H$${R('trev')},0)` });
-      const line = (id, label, col, cur, prv, extra) => {
-        const r = amtRow(label, col, cur, prv, extra); r.id = id; return r;
-      };
-      rows.push({ c: { A: 'รายได้', E: polNo.rev }, s: { E: 'c' } });
+      const pct = id => ({ I: R => `=IFERROR(F${R(id)}*100/F$${R('trev')},0)`, J: R => `=IFERROR(H${R(id)}*100/H$${R('trev')},0)` });
+      const line = (id, label, col, cur, prv, extra) => { const r = amtRow(label, col, cur, prv, extra); r.id = id; return r; };
+      rows.push({ c: { A: 'รายได้', E: polRef('pol_rev') }, s: { E: 'c' } });
       rows.push(line('sales', 'รายได้จากการขาย', 'B', `=${gSum('รายได้จากการขาย', 'E', -1)}`, `=${I('py_sales')}`));
       rows.push(line('oi', 'รายได้อื่น', 'B', `=${gSum('รายได้อื่น', 'E', -1)}`, `=${I('py_oi')}`, { fs: 'bb' }));
-      rows.push(line('trev', 'รวมรายได้', 'C', R => `=F${R('sales')}+F${R('oi')}`, R => `=H${R('sales')}+H${R('oi')}`));
-      rows.push({ c: { A: 'ค่าใช้จ่าย', E: polNo.rev, I: '% ต่อรายได้' }, s: { E: 'c', I: 'c' } });
+      rows.push(line('trev', 'รวมรายได้', 'C', R => `=F${R('sales')}+F${R('oi')}`, R => `=H${R('sales')}+H${R('oi')}`, { fs: 'bt bb' }));
+      rows.push({ c: { A: 'ค่าใช้จ่าย', E: polRef('pol_rev'), I: '% ต่อรายได้' }, s: { E: 'c', I: 'c' } });
       const e1 = line('cogs', 'ต้นทุนขาย', 'B', `=${COGS_REF}`, `=${I('py_cogs')}`); Object.assign(e1.c, pct('cogs')); e1.s.I = e1.s.J = 'pct';
       const e2 = line('sell', 'ค่าใช้จ่ายในการขาย', 'B', `=${SELL_REF}`, `=${I('py_sell')}`); Object.assign(e2.c, pct('sell')); e2.s.I = e2.s.J = 'pct';
-      const e3 = line('adm', 'ค่าใช้จ่ายในการบริหาร', 'B', `=${ADM_REF}`, `=${I('py_adm')}`, { fs: 'bb' }); Object.assign(e3.c, pct('adm')); e3.s.I = e3.s.J = 'pct';
+      const e3 = line('adm', 'ค่าใช้จ่ายในการบริหาร', 'B', `=${ADM_REF}`, `=${I('py_adm')}`); Object.assign(e3.c, pct('adm')); e3.s.I = e3.s.J = 'pct';
       rows.push(e1, e2, e3);
-      rows.push(line('texp', 'รวมค่าใช้จ่าย', 'C', R => `=SUM(F${R('cogs')}:F${R('adm')})`, R => `=SUM(H${R('cogs')}:H${R('adm')})`));
+      rows.push(line('texp', 'รวมค่าใช้จ่าย', 'C', R => `=SUM(F${R('cogs')}:F${R('adm')})`, R => `=SUM(H${R('cogs')}:H${R('adm')})`, { fs: 'bt bb' }));
       rows.push(line('ebit', 'กำไร (ขาดทุน) ก่อนต้นทุนทางการเงิน', 'A', R => `=F${R('trev')}-F${R('texp')}`, R => `=H${R('trev')}-H${R('texp')}`, { fs: 'bt' }));
-      rows.push(line('fin', 'ต้นทุนทางการเงิน', 'A', `=${gSum('ต้นทุนทางการเงิน', 'E', 1)}`, `=${I('py_fin')}`, { fs: 'bb' }));
-      rows.push(line('pbt', 'กำไร (ขาดทุน) ก่อนภาษีเงินได้', 'A', R => `=F${R('ebit')}-F${R('fin')}`, R => `=H${R('ebit')}-H${R('fin')}`));
+      rows.push(line('fin', 'ต้นทุนทางการเงิน', 'A', `=${gSum('ต้นทุนทางการเงิน', 'E', 1)}`, `=${I('py_fin')}`, { fs: 'bb', gs: 'bb' }));
+      rows.push(line('pbt', 'กำไร (ขาดทุน) ก่อนภาษีเงินได้', 'A', R => `=F${R('ebit')}-F${R('fin')}`, R => `=H${R('ebit')}-H${R('fin')}`, { fs: 'bt' }));
       rows.push(line('tax', 'ค่าใช้จ่ายภาษีเงินได้', 'A', `=${gSum('ค่าใช้จ่ายภาษีเงินได้', 'E', 1)}`, `=${I('py_tax')}`, { fs: 'bb' }));
-      rows.push(line('np', 'กำไร (ขาดทุน) สุทธิ', 'A', R => `=F${R('pbt')}-F${R('tax')}`, R => `=H${R('pbt')}-H${R('tax')}`, { fs: 'bd', ls: 'b' }));
-      const spec = stmtSpec(SH.PL, 'งบกำไรขาดทุน', dateFor, { blocks: [{ rows }], widths: { A: 5.3, B: 6.3, C: 6.1, D: 31.1, E: 10.7, F: 16.7, G: 2.7, H: 16.7, I: 10, J: 10 } });
+      rows.push(line('np', 'กำไร (ขาดทุน) สุทธิ', 'A', R => `=F${R('pbt')}-F${R('tax')}`, R => `=H${R('pbt')}-H${R('tax')}`, { fs: 'bt bd' }));
+      const spec = stmtSpec(SH.PL, 'งบกำไรขาดทุน', dateFor, { blocks: [{ rows }], contentStart: 8, yearRow: 7,
+        widths: { A: 5.3, B: 6.3, C: 6.1, D: 31.1, E: 10.7, F: 17, G: 2.7, H: 17, I: 11, J: 11 } });
       sheets.PL = layout(spec);
     }
     const PLR = (col, id) => `${q(SH.PL)}!$${col}$${sheets.PL.ids[id]}`;
@@ -623,37 +688,36 @@
       const eqRow = (id, label, fn, style) => {
         const c = { A: label }, s = {};
         eqGroups.forEach((g, i) => { c[eqCols[i]] = fn(g); s[eqCols[i]] = 'num ' + (style || ''); });
-        c[totCol] = `=${eqCols.slice(0, -1).map(cl => `${cl}{r}`).join('+')}`; s[totCol] = 'num ' + (style || '');
+        c[totCol] = R => `=${eqCols.slice(0, -1).map(cl => `${cl}${R(id)}`).join('+')}`; s[totCol] = 'num ' + (style || '');
         return { id, c, s };
       };
-      const fixTot = r => { const t = r.c[totCol]; r.c[totCol] = R => t.split('{r}').join(R(r.id)); return r; };
       const sumRow = (id, label, fromIds, style) => {
         const c = { A: label }, s = {};
         eqCols.forEach(cl => { c[cl] = R => `=${R.sum(cl, fromIds)}`; s[cl] = 'num ' + (style || ''); });
         return { id, c, s };
       };
-      rows.push(fixTot(eqRow('b0', `="ยอดคงเหลือ ณ วันที่ "&${I('pbegin')}&" "&(${YR}-1)`, g =>
-        g.kind === 're' ? `=${gSum(g.name, 'F', -1)}-${NP_PRV}` : `=${gSum(g.name, 'F', -1)}`)));
-      rows.push(fixTot(eqRow('np0', `=IF(${NP_PRV}<0,"ขาดทุนสุทธิ","กำไรสุทธิ")&"สำหรับปี "&(${YR}-1)`, g => g.kind === 're' ? `=${NP_PRV}` : 0, 'bb')));
-      rows.push(sumRow('e0', `="ยอดคงเหลือ ณ วันที่ "&${I('pend')}&" "&(${YR}-1)`, ['b0', 'np0'], 'bb'));
+      rows.push(eqRow('b0', `="ยอดคงเหลือ ณ วันที่ "&${I('pbegin')}&" "&(${YR}-1)`, g => g.kind === 're' ? `=${gSum(g.name, 'F', -1)}-${NP_PRV}` : `=${gSum(g.name, 'F', -1)}`));
+      rows.push(eqRow('np0', `=IF(${NP_PRV}<0,"ขาดทุนสุทธิ","กำไรสุทธิ")&"สำหรับปี "&(${YR}-1)`, g => g.kind === 're' ? `=${NP_PRV}` : 0, 'bb'));
+      rows.push(sumRow('e0', `="ยอดคงเหลือ ณ วันที่ "&${I('pend')}&" "&(${YR}-1)`, ['b0', 'np0']));
       const mv = [];
-      if (capChg) { rows.push(fixTot(eqRow('capchg', 'เพิ่ม (ลด) ทุนเรือนหุ้น', g => g.kind === 'cap' ? `=${gSum(g.name, 'E', -1)}-${gSum(g.name, 'F', -1)}` : 0))); mv.push('capchg'); }
-      if (reChg) { rows.push(fixTot(eqRow('rechg', 'เงินปันผลจ่ายและรายการอื่นในกำไรสะสม', g => g.kind === 're' ? `=${gSum(g.name, 'E', -1)}-${gSum(g.name, 'F', -1)}` : 0))); mv.push('rechg'); }
-      rows.push(fixTot(eqRow('np1', `=IF(${NP_CUR}<0,"ขาดทุนสุทธิ","กำไรสุทธิ")&"สำหรับปี "&${YR}`, g => g.kind === 're' ? `=${NP_CUR}` : 0, 'bb')));
-      rows.push(sumRow('e1', `="ยอดคงเหลือ ณ วันที่ "&${I('pend')}&" "&${YR}`, ['e0', ...mv, 'np1'], 'bd'));
+      if (capChg) { rows.push(eqRow('capchg', 'เพิ่ม (ลด) ทุนเรือนหุ้น', g => g.kind === 'cap' ? `=${gSum(g.name, 'E', -1)}-${gSum(g.name, 'F', -1)}` : 0)); mv.push('capchg'); }
+      if (reChg) { rows.push(eqRow('rechg', 'เงินปันผลจ่ายและรายการอื่นในกำไรสะสม', g => g.kind === 're' ? `=${gSum(g.name, 'E', -1)}-${gSum(g.name, 'F', -1)}` : 0)); mv.push('rechg'); }
+      rows.push(eqRow('np1', `=IF(${NP_CUR}<0,"ขาดทุนสุทธิ","กำไรสุทธิ")&"สำหรับปี "&${YR}`, g => g.kind === 're' ? `=${NP_CUR}` : 0, 'bb'));
+      rows.push(sumRow('e1', `="ยอดคงเหลือ ณ วันที่ "&${I('pend')}&" "&${YR}`, ['e0', ...mv, 'np1'], 'bt bd'));
+      const gap = cs => { const out = []; for (let c = colNum(cs[0]); c <= colNum(cs[cs.length - 1]); c++) out.push(colLetter(c)); return out; };
       const spec = stmtSpec(SH.SCE, 'งบการเปลี่ยนแปลงส่วนของผู้ถือหุ้น', dateFor, {
-        blocks: [{ rows }], contentStart: 9, printCols: totCol,
-        widths: { A: 5.3, B: 6, C: 6.1, D: 26, E: 2, F: 15, G: 1.4, H: 15, I: 1.4, J: 15, K: 1.4, L: 15, M: 1.4, N: 15 },
-        header: (base, h) => {
+        blocks: [{ rows }], contentStart: 10, printCols: totCol,
+        widths: { A: 6.1, B: 6.3, C: 6.7, D: 11.9, E: 16.1, F: 16, G: 1.9, H: 16, I: 1.9, J: 16, K: 1.9, L: 16, M: 1.9, N: 16 },
+        header(base, h) {
           titleRows(h.put, h.merges, base, totCol, [companyF, h.title, dateFor]);
-          h.put(base + 5, { c: { [eqCols[0]]: 'บาท' }, s: Object.fromEntries(eqCols.map(c => [c, 'c bb'])) });
-          h.merges.push(`${eqCols[0]}${base + 5}:${totCol}${base + 5}`);
+          h.put(base + 6, { c: { [eqCols[0]]: 'บาท' }, s: Object.fromEntries(gap(eqCols).map(c => [c, 'c bb'])) });
+          h.merges.push(`${eqCols[0]}${base + 6}:${totCol}${base + 6}`);
           const r1 = {}, r2 = {}, s1 = {}, s2 = {};
           eqGroups.forEach((g, i) => { r1[eqCols[i]] = eqLabels[g.kind][0]; r2[eqCols[i]] = eqLabels[g.kind][1]; s1[eqCols[i]] = 'c'; s2[eqCols[i]] = 'c bb'; });
           r1[totCol] = 'รวม'; s1[totCol] = 'c'; s2[totCol] = 'c bb';
-          h.put(base + 6, { c: r1, s: s1 }); h.put(base + 7, { c: r2, s: s2 });
+          h.put(base + 7, { c: r1, s: s1 }); h.put(base + 8, { c: r2, s: s2 });
         },
-        footer: (base, f) => { sig(f.put, f.merges, base, totCol, 29); f.put(base + 32, { c: { B: FOOTNOTE } }); },
+        footer(base, f) { sig(f.put, f.merges, base, totCol, 29); f.put(base + 32, { c: { B: FOOTNOTE } }); },
       });
       sheets.SCE = layout(spec);
     }
@@ -665,61 +729,50 @@
     const loanG = BY_KIND.loan.name, hpG = BY_KIND.hp.name;
     {
       const blocks = [];
-      const secRows = (sec, totalLabel, totalId) => {
+      const secRows = sec => {
         const rows = []; const ids = [];
         GROUPS.filter(g => g.sec === sec && used.has(g.name)).forEach(g => {
-          if (g.kind === 'loan' || g.kind === 'hp') return; // แสดงส่วนไม่หมุนเวียนแยก
+          if (g.kind === 'loan' || g.kind === 'hp') return;
           const id = 'g_' + g.name; ids.push(id);
-          let cur = `=${gSum(g.name, 'E', g.sign)}`;
-          if (g.kind === 'inv') cur = `=${I('invend')}`;
-          rows.push(amtRow(g.name, 'B', cur, `=${gSum(g.name, 'F', g.sign)}`, { id, note: noteRef(g) }));
+          rows.push(amtRow(g.name, 'B', g.kind === 'inv' ? `=${I('invend')}` : `=${gSum(g.name, 'E', g.sign)}`, `=${gSum(g.name, 'F', g.sign)}`, { id, note: noteRef(g) }));
         });
         return { rows, ids };
       };
       const total = (label, col, ids, id, fs) => amtRow(label, col, R => `=${R.sum('F', ids)}`, R => `=${R.sum('H', ids)}`, { id, fs });
+      const lastBB = list => { const l = list[list.length - 1]; if (l) addStyle(l, ['F', 'H'], 'bb'); };
       // ---- สินทรัพย์
       const a1 = secRows('CA'), a2 = secRows('NCA');
       const aRows = [];
-      if (a1.rows.length) { aRows.push({ c: { A: 'สินทรัพย์หมุนเวียน' } }, ...a1.rows); aRows[aRows.length - 1].s.F += ' bb'; aRows[aRows.length - 1].s.H += ' bb'; aRows.push(total('รวมสินทรัพย์หมุนเวียน', 'C', a1.ids, 'tca')); }
-      if (a2.rows.length) { aRows.push({ c: { A: 'สินทรัพย์ไม่หมุนเวียน' } }, ...a2.rows); aRows[aRows.length - 1].s.F += ' bb'; aRows[aRows.length - 1].s.H += ' bb'; aRows.push(total('รวมสินทรัพย์ไม่หมุนเวียน', 'C', a2.ids, 'tnca')); }
-      aRows.push(total('รวมสินทรัพย์', 'A', [a1.rows.length && 'tca', a2.rows.length && 'tnca'].filter(Boolean), 'ta', 'bd'));
+      if (a1.rows.length) { aRows.push({ c: { A: 'สินทรัพย์หมุนเวียน' } }, ...a1.rows); lastBB(a1.rows); aRows.push(total('รวมสินทรัพย์หมุนเวียน', 'C', a1.ids, 'tca', 'bt bb')); }
+      if (a2.rows.length) { aRows.push({ c: { A: 'สินทรัพย์ไม่หมุนเวียน' } }, ...a2.rows); lastBB(a2.rows); aRows.push(total('รวมสินทรัพย์ไม่หมุนเวียน', 'C', a2.ids, 'tnca', 'bt bb')); }
+      aRows.push(total('รวมสินทรัพย์', 'A', [a1.rows.length && 'tca', a2.rows.length && 'tnca'].filter(Boolean), 'ta', 'bt bd'));
       blocks.push({ rows: aRows, caption: 'สินทรัพย์', title: 'งบฐานะการเงิน' });
       // ---- หนี้สิน
       const l1 = secRows('CL');
-      const lRows = [];
-      const curPortion = [];
+      const lRows = []; const curPortion = [];
       if (used.has(loanG)) {
         curPortion.push({ c: { B: 'ส่วนของเงินกู้ยืมระยะยาวจากสถาบันการเงิน' } });
-        curPortion.push(amtRow('ที่ถึงกำหนดชำระภายในหนึ่งปี', 'C', `=${I('loancur')}`, `=${I('loanprv')}`, { id: 'loancur', note: noteNo[loanG] }));
+        curPortion.push(amtRow('ที่ถึงกำหนดชำระภายในหนึ่งปี', 'C', `=${I('loancur')}`, `=${I('loanprv')}`, { id: 'loancur', note: noteRef(GROUP_BY_NAME[loanG]) }));
         l1.ids.push('loancur');
       }
       if (used.has(hpG)) {
-        curPortion.push(amtRow('ส่วนของหนี้สินตามสัญญาเช่าซื้อที่ถึงกำหนดชำระภายในหนึ่งปี', 'B', `=${I('hpcur')}`, `=${I('hpprv')}`, { id: 'hpcur', note: noteNo[hpG] }));
+        curPortion.push(amtRow('ส่วนของหนี้สินตามสัญญาเช่าซื้อที่ถึงกำหนดชำระภายในหนึ่งปี', 'B', `=${I('hpcur')}`, `=${I('hpprv')}`, { id: 'hpcur', note: noteRef(GROUP_BY_NAME[hpG]) }));
         l1.ids.push('hpcur');
       }
-      // แทรกส่วนที่ถึงกำหนดชำระหลังเจ้าหนี้ (ตามแบบงบ)
       const apIdx = l1.rows.findIndex(r => r.id === 'g_เจ้าหนี้การค้าและเจ้าหนี้หมุนเวียนอื่น');
       const clRows = l1.rows.slice(); clRows.splice(apIdx >= 0 ? apIdx + 1 : clRows.length, 0, ...curPortion);
-      if (clRows.length) {
-        lRows.push({ c: { A: 'หนี้สินหมุนเวียน' } }, ...clRows);
-        const last = lRows[lRows.length - 1]; last.s.F += ' bb'; last.s.H += ' bb';
-        lRows.push(total('รวมหนี้สินหมุนเวียน', 'C', l1.ids, 'tcl'));
-      }
-      const l2 = secRows('NCL');
-      const nclRows = [];
-      if (used.has(loanG)) { nclRows.push(amtRow('เงินกู้ยืมระยะยาวจากสถาบันการเงิน - สุทธิ', 'B', `=${gSum(loanG, 'E', -1)}-${I('loancur')}`, `=${gSum(loanG, 'F', -1)}-${I('loanprv')}`, { id: 'loannc', note: noteNo[loanG] })); l2.ids.unshift('loannc'); }
-      if (used.has(hpG)) { nclRows.push(amtRow('หนี้สินตามสัญญาเช่าซื้อ - สุทธิ', 'B', `=${gSum(hpG, 'E', -1)}-${I('hpcur')}`, `=${gSum(hpG, 'F', -1)}-${I('hpprv')}`, { id: 'hpnc', note: noteNo[hpG] })); l2.ids.splice(used.has(loanG) ? 1 : 0, 0, 'hpnc'); }
-      const ncl = [...nclRows, ...l2.rows];
-      if (ncl.length) {
-        lRows.push({ c: { A: 'หนี้สินไม่หมุนเวียน' } }, ...ncl);
-        const last = lRows[lRows.length - 1]; last.s.F += ' bb'; last.s.H += ' bb';
-        lRows.push(total('รวมหนี้สินไม่หมุนเวียน', 'C', l2.ids, 'tncl'));
-      }
-      lRows.push(total('รวมหนี้สิน', 'A', [clRows.length && 'tcl', ncl.length && 'tncl'].filter(Boolean), 'tl', 'bb'));
+      if (clRows.length) { lRows.push({ c: { A: 'หนี้สินหมุนเวียน' } }, ...clRows); lastBB(clRows); lRows.push(total('รวมหนี้สินหมุนเวียน', 'C', l1.ids, 'tcl', 'bb')); }
+      const l2 = secRows('NCL'); const nclRows = [];
+      if (used.has(hpG)) { nclRows.push(amtRow('หนี้สินตามสัญญาเช่าซื้อ - สุทธิ', 'B', `=${gSum(hpG, 'E', -1)}-${I('hpcur')}`, `=${gSum(hpG, 'F', -1)}-${I('hpprv')}`, { id: 'hpnc', note: noteRef(GROUP_BY_NAME[hpG]) })); }
+      if (used.has(loanG)) { nclRows.unshift(amtRow('เงินกู้ยืมระยะยาวจากสถาบันการเงิน - สุทธิ', 'B', `=${gSum(loanG, 'E', -1)}-${I('loancur')}`, `=${gSum(loanG, 'F', -1)}-${I('loanprv')}`, { id: 'loannc', note: noteRef(GROUP_BY_NAME[loanG]) })); }
+      const ncl = [...nclRows, ...l2.rows]; const nclIds = [...nclRows.map(r => r.id), ...l2.ids];
+      if (ncl.length) { lRows.push({ c: { A: 'หนี้สินไม่หมุนเวียน' } }, ...ncl); lastBB(ncl); lRows.push(total('รวมหนี้สินไม่หมุนเวียน', 'C', nclIds, 'tncl', 'bb')); }
+      lRows.push(total('รวมหนี้สิน', 'A', [clRows.length && 'tcl', ncl.length && 'tncl'].filter(Boolean), 'tl', 'bt bd'));
       blocks.push({ rows: lRows, caption: 'หนี้สินและส่วนของผู้ถือหุ้น', newPage: true });
       // ---- ส่วนของผู้ถือหุ้น
       const eRows = [{ c: { A: 'ส่วนของผู้ถือหุ้น' } }, { c: { B: 'ทุนเรือนหุ้น' } }, { c: { B: '     ทุนจดทะเบียน' } }];
-      const shText = k => `="หุ้นสามัญ "&TEXT(${I(k)},"#,##0")&" หุ้น มูลค่าหุ้นละ "&IF(${I('par')}=INT(${I('par')}),TEXT(${I('par')},"#,##0"),TEXT(${I('par')},"#,##0.00"))&" บาท"`;
+      const parTxt = `IF(${I('par')}=INT(${I('par')}),TEXT(${I('par')},"#,##0"),TEXT(${I('par')},"#,##0.00"))`;
+      const shText = k => `="หุ้นสามัญ "&TEXT(${I(k)},"#,##0")&" หุ้น มูลค่าหุ้นละ "&${parTxt}&" บาท"`;
       eRows.push(amtRow(shText('regsh'), 'C', `=${I('regsh')}*${I('par')}`, `=${I('regsh')}*${I('par')}`, { fs: 'bd' }));
       eRows.push({ c: { B: '     ทุนที่ออกและเรียกชำระแล้ว' } });
       const eIds = ['cap'];
@@ -727,15 +780,13 @@
       ['prem', 'res'].forEach(k => { const g = BY_KIND[k]; if (used.has(g.name)) { eIds.push('e_' + k); eRows.push(amtRow(g.name, 'B', `=${gSum(g.name, 'E', -1)}`, `=${gSum(g.name, 'F', -1)}`, { id: 'e_' + k })); } });
       eIds.push('re');
       eRows.push(amtRow(R => `=IF(F${R('re')}<0,"ขาดทุนสะสม","กำไรสะสม")`, 'B', `=${SCE_RE_CUR}`, `=${SCE_RE_PRV}`, { id: 're', fs: 'bb' }));
-      eRows.push(total('รวมส่วนของผู้ถือหุ้น', 'A', eIds, 'te', 'bb'));
-      const tle = amtRow('รวมหนี้สินและส่วนของผู้ถือหุ้น', 'A', R => `=F${R('tl')}+F${R('te')}`, R => `=H${R('tl')}+H${R('te')}`, { id: 'tle', fs: 'bd' });
-      eRows.push(tle);
+      eRows.push(total('รวมส่วนของผู้ถือหุ้น', 'A', eIds, 'te', 'bt bb'));
+      eRows.push(amtRow('รวมหนี้สินและส่วนของผู้ถือหุ้น', 'A', R => `=F${R('tl')}+F${R('te')}`, R => `=H${R('tl')}+H${R('te')}`, { id: 'tle', fs: 'bt bd' }));
       eRows.push({ id: 'diff', c: { J: 'ตรวจสอบ', K: R => `=ROUND(F${R('ta')}-F${R('tle')},2)`, L: R => `=ROUND(H${R('ta')}-H${R('tle')},2)` }, s: { J: 'red', K: 'num red', L: 'num red' } });
       blocks.push({ rows: eRows, caption: 'หนี้สินและส่วนของผู้ถือหุ้น (ต่อ)', newPage: true });
-      const spec = stmtSpec(SH.BS, 'งบฐานะการเงิน', dateAt, { blocks, contSuffix: ' (ต่อ)' });
-      // หน้าแรกไม่มี (ต่อ) หน้าถัดไปมี
+      const spec = stmtSpec(SH.BS, 'งบฐานะการเงิน', dateAt, { blocks });
       const hdr = spec.header;
-      spec.header = (base, h) => hdr(base, Object.assign({}, h, { title: h.page === 0 ? 'งบฐานะการเงิน' : 'งบฐานะการเงิน (ต่อ)' }));
+      spec.header = function (base, h) { hdr.call(this, base, Object.assign({}, h, { title: h.page === 0 ? 'งบฐานะการเงิน' : 'งบฐานะการเงิน (ต่อ)' })); };
       sheets.BS = layout(spec);
     }
 
@@ -743,59 +794,69 @@
     {
       const blocks = [];
       const T = (col, text, style) => ({ c: { [col]: text }, s: style ? { [col]: style } : {} });
-      // 1-3 ข้อความ
-      blocks.push({ gap: true, rows: [
-        T('A', '1.  ข้อมูลทั่วไป'),
-        T('B', `=${I('company')}&"  ทะเบียนเลขที่  "&${I('regno')}&"  เป็นนิติบุคคลประเภทบริษัทจำกัด"`),
-        T('B', `="จดทะเบียนเมื่อวันที่ "&${I('regdate')}&"  สำนักงานตั้งอยู่เลขที่ "&${I('addr1')}`),
-        T('B', `=${I('addr2')}`),
-        T('B', `=${I('company')}&" ประกอบกิจการ"&${I('business')}`),
-      ] });
-      blocks.push({ gap: true, rows: [
-        T('A', '2.  หลักเกณฑ์ในการจัดทำงบการเงิน'),
-        T('B', 'งบการเงินนี้จัดทำขึ้นตามมาตรฐานการบัญชีที่กำหนดในพระราชบัญญัติวิชาชีพบัญชี  พ.ศ. 2547 และตาม'),
-        T('B', 'ประกาศสภาวิชาชีพบัญชี  ฉบับที่ 48/2565  เรื่อง มาตรฐานรายงานทางการเงินสำหรับกิจการที่ไม่มีส่วน'),
-        T('B', 'ได้เสียสาธารณะ (ปรับปรุง 2565 ) ลงวันที่ 14 พฤศจิกายน 2565 และ แสดงรายการในงบการเงินตามข้อกำหนดใน'),
-        T('B', 'ประกาศกรมพัฒนาธุรกิจการค้า เรื่อง กำหนดรายการย่อที่ต้องมีในงบการเงิน พ.ศ. 2566 ลงวันที่ 27 ตุลาคม 2566'),
-        T('B', 'ออกตามความในพระราชบัญญัติการบัญชี พ.ศ. 2543 ซึ่งกำหนดให้ถือปฏิบัติกับงบการเงินสำหรับรอบ '),
-        T('B', 'ระยะเวลาบัญชีที่เริ่มในหรือหลังวันที่ 1 มกราคม 2567 เป็นต้นไป '),
-        T('B', 'งบการเงินนี้ได้จัดทำขึ้นโดยใช้เกณฑ์ราคาทุนเดิมเว้นแต่จะได้เปิดเผยเป็นอย่างอื่นในนโยบายการบัญชี'),
-      ] });
-      policies.forEach((p, i) => {
-        const rows = [];
-        if (i === 0) rows.push(T('A', '3.  สรุปนโยบายการบัญชีที่สำคัญ '));
-        rows.push({ c: { B: polNo[p.key], C: p.title }, s: { B: 'c', C: 'u' } });
-        p.lines.forEach(l => rows.push(T('C', l)));
-        if (p.extra === 'deptable') {
-          ppeCost.forEach(a => {
-            if (!INP.has('dep_' + a.code)) return;
-            const k = INP.ref('dep_' + a.code);
-            rows.push({ c: { C: cName(a.code), E: `=IF(${k}="","",${k})`, F: `=IF(${k}="","","ปี")` }, s: { E: 'c' } });
-          });
-        }
-        blocks.push({ rows, keep: true, contRows: [T('A', '3.  สรุปนโยบายการบัญชีที่สำคัญ (ต่อ)')] });
-      });
-      // ---- หมายเหตุรายบัญชี
+      // หัวข้อหมายเหตุ: เลขข้อเป็นสูตร (คอลัมน์ M) = เลขก่อนหน้า + 1 → ลบ/เพิ่มหมายเหตุแล้วรันเลขใหม่เอง
+      const H = (key, title, suffix) => ({ id: 'h_' + key, c: { A: R => `=M${R('h_' + key)}&".  ${dq(title)}${dq(suffix || '')}"`, M: R => `=1+MAX(M$1:M${R('h_' + key) - 1})`, N: key }, s: { M: 'int' } });
+      const Hc = (key, title) => ({ c: { A: R => `=M${R('h_' + key)}&".  ${dq(title)} (ต่อ)"` } });
+      const tableHead = () => [
+        { c: { I: 'บาท' }, s: { I: 'c bb', J: 'bb', K: 'bb' }, merge: ['I', 'K'] },
+        { c: { I: `=${YR}`, K: `=${YR}-1` }, s: { I: 'c bb int', K: 'c bb int' } },
+      ];
       const noteList = g => {
         const l = inGroup(g.name).filter(present);
         if (g.kind !== 'hp' && g.kind !== 'loan') return l;
         const deb = a => (nz(a.cur) ? a.cur : a.prv) > 0;
         return [...l.filter(a => !deb(a)), ...l.filter(deb)];
       };
-      const tblHead = (no, title) => [
-        T('A', `${no}.  ${title} ประกอบด้วย`),
-        { c: { I: 'บาท' }, s: { I: 'c bb', J: 'bb', K: 'bb' }, merge: ['I', 'K'] },
-        { c: { I: `=${YR}`, K: `=${YR}-1` }, s: { I: 'c bb int', K: 'c bb int' } },
-      ];
-      const acctLines = (g, sign, idp) => {
-        const list = noteList(g);
-        return list.map((a, i) => ({ id: idp + i, c: { B: cName(a.code), I: `=${cSum(a.code, 'E', sign)}`, K: `=${cSum(a.code, 'F', sign)}` }, s: { I: 'num', K: 'num' } }));
-      };
+      const acctLines = (g, sign, idp) => noteList(g).map((a, i) => ({ id: idp + i, c: { B: cName(a.code), I: `=${cSum(a.code, 'E', sign)}`, K: `=${cSum(a.code, 'F', sign)}` }, s: { I: 'num', K: 'num' } }));
       const totRow = (label, ids, id, st, col) => ({ id, c: { [col || 'C']: label, I: R => `=${R.sum('I', ids)}`, K: R => `=${R.sum('K', ids)}` }, s: { I: 'num ' + (st || 'bt bd'), K: 'num ' + (st || 'bt bd') } });
       const placeholder = text => T('B', text, 'i grey');
-      noteGroups.forEach(g => {
-        const no = noteNo[g.name];
-        const idp = 'n' + no + '_';
+
+      notes.forEach(n => {
+        const k = n.key;
+        if (k === 'gen') {
+          blocks.push({ gap: true, rows: [H(k, 'ข้อมูลทั่วไป'),
+            T('B', `=${I('company')}&"  ทะเบียนเลขที่  "&${I('regno')}&"  เป็นนิติบุคคลประเภทบริษัทจำกัด"`),
+            T('B', `="จดทะเบียนเมื่อวันที่ "&${I('regdate')}&"  สำนักงานตั้งอยู่เลขที่ "&${I('addr1')}`),
+            T('B', `=${I('addr2')}`),
+            T('B', `=${I('company')}&" ประกอบกิจการ"&${I('business')}`)] });
+          return;
+        }
+        if (k === 'basis') {
+          blocks.push({ gap: true, rows: [H(k, 'หลักเกณฑ์ในการจัดทำงบการเงิน'),
+            T('B', 'งบการเงินนี้จัดทำขึ้นตามมาตรฐานการบัญชีที่กำหนดในพระราชบัญญัติวิชาชีพบัญชี  พ.ศ. 2547 และตาม'),
+            T('B', 'ประกาศสภาวิชาชีพบัญชี  ฉบับที่ 48/2565  เรื่อง มาตรฐานรายงานทางการเงินสำหรับกิจการที่ไม่มีส่วน'),
+            T('B', 'ได้เสียสาธารณะ (ปรับปรุง 2565 ) ลงวันที่ 14 พฤศจิกายน 2565 และ แสดงรายการในงบการเงินตามข้อกำหนดใน'),
+            T('B', 'ประกาศกรมพัฒนาธุรกิจการค้า เรื่อง กำหนดรายการย่อที่ต้องมีในงบการเงิน พ.ศ. 2566 ลงวันที่ 27 ตุลาคม 2566'),
+            T('B', 'ออกตามความในพระราชบัญญัติการบัญชี พ.ศ. 2543 ซึ่งกำหนดให้ถือปฏิบัติกับงบการเงินสำหรับรอบ '),
+            T('B', 'ระยะเวลาบัญชีที่เริ่มในหรือหลังวันที่ 1 มกราคม 2567 เป็นต้นไป '),
+            T('B', 'งบการเงินนี้ได้จัดทำขึ้นโดยใช้เกณฑ์ราคาทุนเดิมเว้นแต่จะได้เปิดเผยเป็นอย่างอื่นในนโยบายการบัญชี')] });
+          return;
+        }
+        if (k === 'pol') {
+          if (!policies.length) { blocks.push({ gap: true, rows: [H(k, 'สรุปนโยบายการบัญชีที่สำคัญ')] }); return; }
+          policies.forEach((p, i) => {
+            const rows = [];
+            if (i === 0) rows.push(H(k, 'สรุปนโยบายการบัญชีที่สำคัญ '));
+            // เลขข้อย่อย 3.x = เลขหมายเหตุนโยบาย + ลำดับ (นับจากคอลัมน์ O)
+            rows.push({ id: 'p_' + p.key, c: { B: R => `=M${R('h_pol')}&"."&COUNTIF(O$1:O${R('p_' + p.key)},1)`, C: p.title, N: p.key, O: 1 }, s: { B: 'c', C: 'u' } });
+            p.lines.forEach(l => rows.push(T('C', l)));
+            if (p.extra === 'deptable') ppeCost.forEach(a => {
+              if (!INP.has('dep_' + a.code)) return;
+              const kk = INP.ref('dep_' + a.code);
+              rows.push({ c: { C: cName(a.code), E: `=IF(${kk}="","",${kk})`, F: `=IF(${kk}="","","ปี")` }, s: { E: 'c' } });
+            });
+            blocks.push({ rows, gap: i === 0, contRows: [Hc(k, 'สรุปนโยบายการบัญชีที่สำคัญ')] });
+          });
+          return;
+        }
+        if (k === 'after') { blocks.push({ gap: true, rows: [H(k, 'เหตุการณ์ภายหลังรอบระยะเวลารายงาน'), placeholder('[ระบุเหตุการณ์ภายหลังวันสิ้นงวด ถ้าไม่มีให้เลือก "ไม่ใช่" ในชีตข้อมูลประกอบ]')] }); return; }
+        if (k === 'appr') { blocks.push({ gap: true, rows: [H(k, 'การอนุมัติงบการเงิน'), T('B', `="งบการเงินนี้ได้รับการอนุมัติให้ออกโดยกรรมการของบริษัทฯ เมื่อวันที่ "&${dateOr('repdate')}`)] }); return; }
+        if (n.custom) {
+          blocks.push({ gap: true, keep: false, contRows: [Hc(k, n.custom.title)], rows: [H(k, n.custom.title), ...n.custom.lines.map(l => T('B', l))] });
+          return;
+        }
+        // ---- หมายเหตุรายบัญชี
+        const g = n.g; const idp = 'n_' + g.name + '_';
         if (g.kind === 'ppe') {
           const pairOf = acc => {
             const key = acc.name.replace(/ค่าเสื่อมราคาสะสม|ค่าตัดจำหน่ายสะสม/g, '').replace(/^[\s-]+/, '').trim();
@@ -803,26 +864,27 @@
               ppeCost.find(c => c.code.slice(0, 3) === acc.code.slice(0, 3) && c.code.slice(-2) === acc.code.slice(-2));
           };
           const pairs = new Map(); ppeAccum.forEach(a => { const c = pairOf(a); if (c && !pairs.has(c.code)) pairs.set(c.code, a); });
-          const head = (label, c2) => ({ c: { B: label, E: 'ยอดต้นปี', G: c2, I: 'จำหน่าย', K: 'ยอดปลายปี' }, s: { B: 'u', E: 'c bb', G: 'c bb', I: 'c bb', K: 'c bb' } });
-          const rows1 = [T('A', `${no}.  ${g.name}   ประกอบด้วย`), { c: { E: 'บาท' }, s: { E: 'c bb', F: 'bb', G: 'bb', H: 'bb', I: 'bb', J: 'bb', K: 'bb' }, merge: ['E', 'K'] }, head('ราคาทุน', 'ซื้อ')];
+          const head = (label, c2) => ({ c: { B: label, E: 'ยอดต้นปี', G: c2, I: 'จำหน่าย', K: 'ยอดปลายปี' }, s: { B: 'u', E: 'c bt bb', G: 'c bt bb', I: 'c bt bb', K: 'c bt bb' } });
+          const tot = (id, ids, cols, st) => ({ id, c: Object.assign({ C: 'รวม' }, Object.fromEntries(cols.map(cl => [cl, R => `=${R.sum(cl, ids)}`]))), s: Object.fromEntries(cols.map(cl => [cl, 'num ' + st])) });
+          const rows1 = [H(k, g.name, '   ประกอบด้วย'), { c: { E: 'บาท' }, s: { E: 'c bb', F: 'bb', G: 'bb', H: 'bb', I: 'bb', J: 'bb', K: 'bb' }, merge: ['E', 'K'] }, head('ราคาทุน', 'ซื้อ')];
           const cIds = [];
           ppeCost.forEach((a, i) => {
             const id = 'pc' + i; cIds.push(id);
             rows1.push({ id, c: { B: cName(a.code), E: `=${cSum(a.code, 'F', 1)}`, I: `=${cSum(a.code, 'H', 1)}`, K: `=${cSum(a.code, 'E', 1)}`, G: R => `=K${R(id)}-E${R(id)}+I${R(id)}` }, s: { E: 'num', G: 'num', I: 'num', K: 'num' } });
           });
-          rows1.push({ id: 'pct', c: { C: 'รวม', E: R => `=${R.sum('E', cIds)}`, G: R => `=${R.sum('G', cIds)}`, I: R => `=${R.sum('I', cIds)}`, K: R => `=${R.sum('K', cIds)}` }, s: { E: 'num bt bd', G: 'num bt bd', I: 'num bt bd', K: 'num bt bd' } });
+          rows1.push(tot('pct', cIds, ['E', 'G', 'I', 'K'], 'bt bb'));
           blocks.push({ gap: true, rows: rows1 });
           if (ppeAccum.length) {
-            const rows2 = [T('A', `${no}.  ${g.name} (ต่อ) ประกอบด้วย`), head('ค่าเสื่อมราคาสะสม', 'ค่าเสื่อมราคา')];
+            const rows2 = [Hc(k, g.name), head('ค่าเสื่อมราคาสะสม', 'ค่าเสื่อมราคา')];
             const dIds = [];
             const order = [...ppeCost.filter(c => pairs.has(c.code)).map(c => [pairs.get(c.code), c]), ...ppeAccum.filter(a => ![...pairs.values()].includes(a)).map(a => [a, null])];
             order.forEach(([a, c], i) => {
               const id = 'pd' + i; dIds.push(id);
               rows2.push({ id, c: { B: c ? cName(c.code) : cName(a.code), E: `=${cSum(a.code, 'F', -1)}`, I: `=${cSum(a.code, 'G', 1)}`, K: `=${cSum(a.code, 'E', -1)}`, G: R => `=K${R(id)}-E${R(id)}+I${R(id)}` }, s: { E: 'num', G: 'num', I: 'num', K: 'num' } });
             });
-            rows2.push({ id: 'pdt', c: { C: 'รวม', E: R => `=${R.sum('E', dIds)}`, G: R => `=${R.sum('G', dIds)}`, I: R => `=${R.sum('I', dIds)}`, K: R => `=${R.sum('K', dIds)}` }, s: { E: 'num bt bd', G: 'num bt bd', I: 'num bt bd', K: 'num bt bd' } });
+            rows2.push(tot('pdt', dIds, ['E', 'G', 'I', 'K'], 'bt bb'));
             rows2.push({ c: {} });
-            rows2.push({ c: { B: 'ราคาตามบัญชี', E: 'ยอดต้นปี', K: 'ยอดปลายปี' }, s: { B: 'u', E: 'c bb', K: 'c bb' } });
+            rows2.push({ c: { B: 'ราคาตามบัญชี', E: 'ยอดต้นปี', K: 'ยอดปลายปี' }, s: { B: 'u', E: 'c bt bb', K: 'c bt bb' } });
             const nIds = [];
             ppeCost.forEach((c, i) => {
               const id = 'pn' + i; nIds.push(id); const a = pairs.get(c.code);
@@ -831,44 +893,37 @@
             });
             order.forEach(([a, c], i) => {
               if (c) return; const id = 'pnx' + i; nIds.push(id);
-              rows2.push({ id, c: { B: R => `="หัก  "&${cName(a.code).slice(1)}`, E: R => `=-E${R('pd' + i)}`, K: R => `=-K${R('pd' + i)}` }, s: { E: 'num', K: 'num' } });
+              rows2.push({ id, c: { B: `="หัก  "&${cName(a.code).slice(1)}`, E: R => `=-E${R('pd' + i)}`, K: R => `=-K${R('pd' + i)}` }, s: { E: 'num', K: 'num' } });
             });
-            rows2.push({ id: 'ppe_nbv', c: { C: 'รวม', E: R => `=${R.sum('E', nIds)}`, K: R => `=${R.sum('K', nIds)}` }, s: { E: 'num bt bd', K: 'num bt bd' } });
+            rows2.push(tot('ppe_nbv', nIds, ['E', 'K'], 'bt bd'));
             blocks.push({ gap: true, rows: rows2 });
-          } else {
-            rows1[rows1.length - 1].id = 'ppe_nbv';
-          }
+          } else rows1[rows1.length - 1].id = 'ppe_nbv';
           return;
         }
         if (g.kind === 'loan' || g.kind === 'hp') {
           const lines = acctLines(g, -1, idp);
-          const ids = lines.map(l => l.id);
-          // ดอกเบี้ยรอตัดบัญชี (ยอดเดบิต) แสดงเป็น "หัก"
-          noteList(g).forEach((a, i) => { if (a.cur > 0 || (!nz(a.cur) && a.prv > 0)) { const c0 = lines[i].c.B; lines[i].c.B = `="หัก  "&${c0.slice(1)}`; } });
+          noteList(g).forEach((a, i) => { if (a.cur > 0 || (!nz(a.cur) && a.prv > 0)) lines[i].c.B = `="หัก  "&${lines[i].c.B.slice(1)}`; });
+          if (lines.length) addStyle(lines[lines.length - 1], ['I', 'K'], 'bb');
           const isHp = g.kind === 'hp';
-          const rows = [...tblHead(no, g.name + ' - สุทธิ'), ...lines,
-            totRow(isHp ? 'สุทธิ' : 'รวม', ids, 'nt_' + no, 'bt'),
-            { id: 'ncur_' + no, c: { B: 'หัก  ส่วนที่ถึงกำหนดชำระภายในหนึ่งปี', I: `=${I(isHp ? 'hpcur' : 'loancur')}`, K: `=${I(isHp ? 'hpprv' : 'loanprv')}` }, s: { I: 'num bb', K: 'num bb' } },
-            { id: 'nnet_' + no, c: { B: isHp ? 'หนี้สินตามสัญญาเช่าซื้อ - สุทธิจากส่วนที่ถึงกำหนดชำระภายในหนึ่งปี' : 'เงินกู้ยืมระยะยาวจากสถาบันการเงิน - สุทธิ', I: R => `=I${R('nt_' + no)}-I${R('ncur_' + no)}`, K: R => `=K${R('nt_' + no)}-K${R('ncur_' + no)}` }, s: { I: 'num bd', K: 'num bd' } },
-            placeholder(isHp ? '[ระบุ: ผู้ให้เช่าซื้อ ทรัพย์สิน จำนวนงวด ค่างวด และงวดคงเหลือ]' : '[ระบุ: ผู้ให้กู้ วงเงิน อัตราดอกเบี้ย การผ่อนชำระ หลักประกัน/ผู้ค้ำประกัน]'),
-          ];
-          blocks.push({ gap: true, rows });
+          blocks.push({ gap: true, rows: [H(k, g.name + ' - สุทธิ', ' ประกอบด้วย'), ...tableHead(), ...lines,
+            totRow(isHp ? 'สุทธิ' : 'รวม', lines.map(l => l.id), 'nt_' + g.name, ' '),
+            { id: 'ncur_' + g.name, c: { B: 'หัก  ส่วนที่ถึงกำหนดชำระภายในหนึ่งปี', I: `=${I(isHp ? 'hpcur' : 'loancur')}`, K: `=${I(isHp ? 'hpprv' : 'loanprv')}` }, s: { I: 'num bb', K: 'num bb' } },
+            { c: { B: isHp ? 'หนี้สินตามสัญญาเช่าซื้อ - สุทธิจากส่วนที่ถึงกำหนดชำระภายในหนึ่งปี' : 'เงินกู้ยืมระยะยาวจากสถาบันการเงิน - สุทธิ', I: R => `=I${R('nt_' + g.name)}-I${R('ncur_' + g.name)}`, K: R => `=K${R('nt_' + g.name)}-K${R('ncur_' + g.name)}` }, s: { I: 'num bd', K: 'num bd' } },
+            placeholder(isHp ? '[ระบุ: ผู้ให้เช่าซื้อ ทรัพย์สิน จำนวนงวด ค่างวด และงวดคงเหลือ]' : '[ระบุ: ผู้ให้กู้ วงเงิน อัตราดอกเบี้ย การผ่อนชำระ หลักประกัน/ผู้ค้ำประกัน]')] });
           return;
         }
         const lines = acctLines(g, g.sign, idp);
-        const rows = [...tblHead(no, g.name), ...lines, totRow('รวม', lines.map(l => l.id), 'nt_' + no)];
+        if (lines.length) addStyle(lines[lines.length - 1], ['I', 'K'], 'bb');
+        const rows = [H(k, g.name, ' ประกอบด้วย'), ...tableHead(), ...lines, totRow('รวม', lines.map(l => l.id), 'nt_' + g.name)];
         if (g.kind === 'rel') rows.push(placeholder('[ระบุ: ผู้ให้กู้ การทำสัญญา อัตราดอกเบี้ย และกำหนดชำระ]'));
         if (/เงินเบิกเกินบัญชี/.test(g.name)) rows.push(placeholder('[ระบุ: ธนาคาร วงเงิน อัตราดอกเบี้ย และหลักประกัน]'));
         blocks.push({ gap: true, rows });
       });
-      let n2 = nn;
-      blocks.push({ gap: true, rows: [T('A', `${++n2}.  ${extraNotes[0]}`), placeholder('[ระบุเหตุการณ์ภายหลังวันสิ้นงวด ถ้าไม่มีให้ลบหมายเหตุข้อนี้]')] });
-      blocks.push({ gap: true, rows: [T('A', `${++n2}.  ${extraNotes[1]}`), T('B', 'งบการเงินนี้ได้รับการอนุมัติให้ออกโดยกรรมการของบริษัทฯ เมื่อวันที่ ............................................')] });
       const spec = {
-        name: SH.NT, title: 'หมายเหตุประกอบงบการเงิน', blocks, pageRows: 34, contentStart: 5, contentEnd: 29, font: STMT_FONT,
-        widths: { A: 2.6, B: 4.4, C: 4.1, D: 25.1, E: 14.7, F: 4.4, G: 13.9, H: 1.7, I: 14.6, J: 1.7, K: 15.9 }, printCols: 'K',
+        name: SH.NT, title: 'หมายเหตุประกอบงบการเงิน', blocks, pageRows: 34, contentStart: 6, contentEnd: 30, font: STMT_FONT,
+        widths: { A: 2.6, B: 4.4, C: 4.1, D: 25.1, E: 15.5, F: 4.4, G: 15, H: 1.7, I: 16, J: 1.7, K: 16, L: 2, M: 6, N: 20, O: 4 }, printCols: 'K', hiddenCols: ['M', 'N', 'O'],
         header: (base, h) => titleRows(h.put, h.merges, base, 'K', [companyF, h.page === 0 ? 'หมายเหตุประกอบงบการเงิน' : 'หมายเหตุประกอบงบการเงิน ( ต่อ )', `="วันที่  "&${I('pend')}&"  "&${YR}`]),
-        footer: (base, f) => sig(f.put, f.merges, base, 'K', 31),
+        footer: (base, f) => sig(f.put, f.merges, base, 'K', 32),
       };
       sheets.NT = layout(spec);
     }
@@ -882,21 +937,20 @@
         /ภาษีซื้อไม่ขอคืน|เบี้ยปรับ|เงินเพิ่ม|ต้องห้าม|ภาษีเงินได้นิติบุคคล|บริจาค/.test(a.name));
       nd.forEach((a, i) => { const id = 'ta' + i; addIds.push(id); rows.push({ id, c: { A: i === 0 ? 'บวก' : '', B: cName(a.code), I: `=${cSum(a.code, 'E', 1)}` }, s: { A: 'u', I: 'num' } }); });
       for (let i = 1; i <= 4; i++) { const id = 'tx' + i; addIds.push(id); rows.push({ id, c: { A: !nd.length && i === 1 ? 'บวก' : '', B: `=IF(${INP.refD('taxadd' + i)}="","รายการอื่น (ระบุในชีตข้อมูลประกอบ)",${INP.refD('taxadd' + i)})`, I: `=${I('taxadd' + i)}` }, s: { A: 'u', I: 'num' } }); }
-      rows[rows.length - 1].s.I = 'num bb';
-      rows[rows.length - 1].c.K = R => `=${R.sum('I', addIds)}`; rows[rows.length - 1].s.K = 'num'; rows[rows.length - 1].id = 'tx4';
+      const la = rows[rows.length - 1]; la.s.I = 'num bb'; la.c.K = R => `=${R.sum('I', addIds)}`; la.s.K = 'num bb';
       const lessIds = [];
       for (let i = 1; i <= 2; i++) { const id = 'tl' + i; lessIds.push(id); rows.push({ id, c: { A: i === 1 ? 'หัก' : '', B: `=IF(${INP.refD('taxless' + i)}="","รายการอื่น (ระบุในชีตข้อมูลประกอบ)",${INP.refD('taxless' + i)})`, I: `=${I('taxless' + i)}` }, s: { A: 'u', I: 'num' } }); }
-      rows[rows.length - 1].s.I = 'num bb'; rows[rows.length - 1].c.K = R => `=-${R.sum('I', lessIds)}`; rows[rows.length - 1].s.K = 'num bb';
+      const ll = rows[rows.length - 1]; ll.s.I = 'num bb'; ll.c.K = R => `=-${R.sum('I', lessIds)}`; ll.s.K = 'num bb';
       rows.push({ id: 'tp', c: { A: 'กำไร (ขาดทุน) สุทธิทางภาษี', K: R => `=K${R('pbt')}+K${R('tx4')}+K${R('tl2')}` }, s: { K: 'num' } });
-      rows.push({ id: 'tlcf', c: { B: 'หัก  ขาดทุนสุทธิยกมาไม่เกิน 5 ปี', K: `=-MIN(${I('taxloss')},MAX(0,0))` }, s: { K: 'num bb' } });
-      rows[rows.length - 1].c.K = R => `=-MIN(${I('taxloss')},MAX(K${R('tp')},0))`;
-      rows.push({ id: 'tb', c: { A: 'กำไรสุทธิที่ต้องเสียภาษี', K: R => `=MAX(K${R('tp')}+K${R('tlcf')},0)` }, s: { A: 'b', K: 'num bd' } });
+      rows.push({ id: 'tlcf', c: { B: 'หัก  ขาดทุนสุทธิยกมาไม่เกิน 5 ปี', K: R => `=-MIN(${I('taxloss')},MAX(K${R('tp')},0))` }, s: { K: 'num bb' } });
+      rows.push({ id: 'tb', c: { A: 'กำไรสุทธิที่ต้องเสียภาษี', K: R => `=MAX(K${R('tp')}+K${R('tlcf')},0)` }, s: { K: 'num bt bd' } });
       rows.push({ c: {} });
-      rows.push({ id: 'tc', c: { A: `="ภาษีเงินได้นิติบุคคล ("&IF(${I('sme')}="ใช่","อัตรา SME: 300,000 แรกยกเว้น / ถึง 3 ล้าน 15% / ส่วนเกิน 20%","อัตรา 20%")&")"`, K: R => `=ROUND(IF(${I('sme')}="ใช่",MAX(0,MIN(K${R('tb')},3000000)-300000)*15%+MAX(0,K${R('tb')}-3000000)*20%,K${R('tb')}*20%),2)` }, s: { K: 'num bd' } });
+      rows.push({ id: 'tc', c: { A: `="ภาษีเงินได้นิติบุคคล ("&IF(${I('sme')}="ใช่","อัตรา SME: 300,000 แรกยกเว้น / ถึง 3 ล้าน 15% / ส่วนเกิน 20%","อัตรา 20%")&")"`, K: R => `=ROUND(IF(${I('sme')}="ใช่",MAX(0,MIN(K${R('tb')},3000000)-300000)*15%+MAX(0,K${R('tb')}-3000000)*20%,K${R('tb')}*20%),2)` }, s: { K: 'num bt bd' } });
       rows.push({ id: 'tbk', c: { A: 'ค่าใช้จ่ายภาษีเงินได้ที่บันทึกในงบกำไรขาดทุน', K: `=${PLR('F', 'tax')}` }, s: { K: 'num' } });
       rows.push({ id: 'tdf', c: { A: 'ผลต่าง (ภาษีที่ยังไม่ได้บันทึก) — ถ้าไม่เป็นศูนย์ให้ลงรายการปรับปรุง', K: R => `=K${R('tc')}-K${R('tbk')}` }, s: { A: 'red', K: 'num red bt' } });
-      const spec = schedSpec(SH.TAX, 'รายละเอียดการคำนวณภาษีเงินได้', [{ rows }], 'K');
-      sheets.TAX = layout(spec);
+      const sp = schedSpec(SH.TAX, 'รายละเอียดการคำนวณภาษีเงินได้', [{ rows }], 'K');
+      sp.widths = { A: 7.4, B: 4.1, C: 9.1, D: 9.1, E: 9.1, F: 9.1, G: 9.1, H: 8.4, I: 16, J: 3, K: 16 };
+      sheets.TAX = layout(sp);
     }
 
     // ===================================================== ตรวจสอบ
@@ -913,17 +967,15 @@
     chk('รายละเอียดค่าใช้จ่ายในการขาย = บัญชีในกลุ่ม', `=ROUND(${SELL_REF}-${gSum('ค่าใช้จ่ายในการขาย', 'E', 1)},2)`);
     chk('รายละเอียดค่าใช้จ่ายในการบริหาร = บัญชีในกลุ่ม', `=ROUND(${ADM_REF}-${gSum('ค่าใช้จ่ายในการบริหาร', 'E', 1)},2)`);
     chk('กำไรสะสมต้นปี (งบการเปลี่ยนแปลง) = ยอดยกมาตาม TB', `=ROUND(${SCE_RE_PRV}-${gSum(BY_KIND.re.name, 'F', -1)},2)`);
-    noteGroups.forEach(g => {
-      const no = noteNo[g.name];
-      if (g.kind === 'ppe') chk(`หมายเหตุ ${no} ราคาตามบัญชี = งบฐานะการเงิน`, `=ROUND(${q(SH.NT)}!$K$${sheets.NT.ids.ppe_nbv}-${gSum(g.name, 'E', 1)},2)`);
-      else if (g.kind === 'loan' || g.kind === 'hp') chk(`หมายเหตุ ${no} ${g.name} = งบฐานะการเงิน`, `=ROUND(${q(SH.NT)}!$I$${sheets.NT.ids['nt_' + no]}-${gSum(g.name, 'E', -1)},2)`);
-      else chk(`หมายเหตุ ${no} ${g.name} = งบฐานะการเงิน`, `=ROUND(${q(SH.NT)}!$I$${sheets.NT.ids['nt_' + no]}-${gSum(g.name, 'E', g.sign)},2)`);
+    notes.filter(n => n.g).forEach(n => {
+      const g = n.g; const lbl = `="หมายเหตุ "&${noteNoF(n.key)}&" ${dq(g.name)} = งบฐานะการเงิน"`;
+      if (g.kind === 'ppe') chk(lbl, `=ROUND(${NT_}!$K$${sheets.NT.ids.ppe_nbv}-${gSum(g.name, 'E', 1)},2)`);
+      else chk(lbl, `=ROUND(${NT_}!$I$${sheets.NT.ids['nt_' + g.name]}-${gSum(g.name, 'E', g.kind === 'loan' || g.kind === 'hp' ? -1 : g.sign)},2)`);
     });
-    if (used.has(BY_KIND.re.name) || true) chk('ภาษีเงินได้ตามการคำนวณ = ที่บันทึกในงบ (ถ้าไม่ผ่าน ให้ลงรายการปรับปรุง)', `=${q(SH.TAX)}!$K$${sheets.TAX.ids.tdf}`);
+    chk('ภาษีเงินได้ตามการคำนวณ = ที่บันทึกในงบ (ถ้าไม่ผ่าน ให้ลงรายการปรับปรุง)', `=${q(SH.TAX)}!$K$${sheets.TAX.ids.tdf}`);
     const ckRows = [['ตรวจสอบความถูกต้อง', '', ''], ['', '', ''], ['รายการตรวจ', 'ผลต่าง / จำนวน', 'สถานะ']];
     checks.forEach(([l, f]) => { const r = ckRows.length + 1; ckRows.push([l, f, `=IF(ROUND(B${r},2)=0,"✔ ผ่าน","✘ ตรวจ")`]); });
-    ckRows.push(['', '', '']);
-    ckRows.push(['ข้อสังเกตจากยอดคงเหลือ (ควรตรวจ / พิจารณาจัดประเภทใหม่)', '', '']);
+    ckRows.push(['', '', ''], ['ข้อสังเกตจากยอดคงเหลือ (ควรตรวจ / พิจารณาจัดประเภทใหม่)', '', '']);
     const warns = [];
     accounts.forEach(a => {
       const g = GROUP_BY_NAME[a.group];
@@ -934,18 +986,42 @@
     });
     if (periodic && used.has(invG)) warns.push(['• สินค้าคงเหลือไม่มีการเคลื่อนไหวระหว่างปี (ระบบสิ้นงวด) — กรอกยอดตรวจนับปลายปีในชีตข้อมูลประกอบ', '', '']);
     if (used.has(loanG) || used.has(hpG)) warns.push(['• กรอกส่วนที่ถึงกำหนดชำระภายในหนึ่งปีของเงินกู้/เช่าซื้อ ในชีตข้อมูลประกอบ', '', '']);
-    warns.push(['• กรอกตัวเลขงบกำไรขาดทุนปีก่อน และข้อมูลกิจการ ในชีตข้อมูลประกอบ แล้วแก้ข้อความ [ระบุ…] ในหมายเหตุ', '', '']);
+    if (!oldVal('director') || !oldVal('regno')) warns.push(['• กรอกข้อมูลกิจการและชื่อกรรมการ (หรืออัปโหลดหนังสือรับรองในแผง Add-in) แล้วแก้ข้อความ [ระบุ…] ในหมายเหตุ', '', '']);
     ckRows.push(...warns);
     sheets.CK = { name: SH.CK, table: ckRows, widths: { A: 90, B: 18, C: 12 } };
+    sheets.INP = { name: SH.INP, table: INP.rows, widths: { A: 14, B: 58, C: 30, D: 60 }, inputCol: 'C' };
+    return { sheets, notes: notes.map(n => n.key), policies: policies.map(p => p.key), periodic, used: [...used], twoSigners: two };
+  }
 
-    sheets.INP = { name: SH.INP, table: INP.rows, widths: { A: 10, B: 52, C: 30, D: 60 }, inputCol: 'C' };
-    return { sheets, noteNo, polNo, periodic, used: [...used] };
+  // ================================================================ Company profile (AI)
+  function profilePrompt() {
+    return [
+      'เอกสารนี้คือหนังสือรับรองบริษัท (Company profile / หนังสือรับรองการจดทะเบียนนิติบุคคล) ของประเทศไทย',
+      'ดึงข้อมูลแล้วตอบเป็น JSON object เท่านั้น ไม่มีข้อความอื่น ใช้คีย์ต่อไปนี้ (ไม่พบให้ใส่ ""):',
+      '{"company":"ชื่อนิติบุคคลภาษาไทยเต็ม เช่น บริษัท ตัวอย่าง จำกัด","regno":"เลขทะเบียน 13 หลัก","regdate":"วันที่จดทะเบียน รูปแบบ 21 กุมภาพันธ์ 2535",',
+      '"addr1":"ที่อยู่สำนักงานใหญ่ส่วนแรก (เลขที่ ซอย ถนน)","addr2":"ที่อยู่ส่วนที่เหลือ (แขวง/ตำบล เขต/อำเภอ จังหวัด รหัสไปรษณีย์)",',
+      '"business":"วัตถุประสงค์/ประเภทธุรกิจหลักแบบสั้น 1 ประโยค ไม่ต้องขึ้นต้นด้วยคำว่าประกอบกิจการ",',
+      '"directors":["ชื่อกรรมการแต่ละคนพร้อมคำนำหน้า เช่น นายสุนทร ชุโนทัยสวัสดิ์"],"signing":"ข้อความกรรมการผู้มีอำนาจลงชื่อ",',
+      '"capital":"ทุนจดทะเบียน (ตัวเลขบาท ไม่มีจุลภาค)","shares":"จำนวนหุ้น (ตัวเลข)","par":"มูลค่าหุ้นละ (ตัวเลข)"}',
+    ].join('\n');
+  }
+  function parseProfile(text) {
+    const m = String(text).match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('AI ไม่ได้ตอบเป็น JSON');
+    const o = JSON.parse(m[0]);
+    const n = v => { const x = parseFloat(String(v ?? '').replace(/[^\d.]/g, '')); return isFinite(x) ? x : ''; };
+    return {
+      company: String(o.company || '').trim(), regno: String(o.regno || '').replace(/\s/g, ''), regdate: String(o.regdate || '').trim(),
+      addr1: String(o.addr1 || '').trim(), addr2: String(o.addr2 || '').trim(), business: String(o.business || '').trim(),
+      directors: Array.isArray(o.directors) ? o.directors.map(s => String(s).trim()).filter(Boolean) : [], signing: String(o.signing || '').trim(),
+      capital: n(o.capital), shares: n(o.shares), par: n(o.par),
+    };
   }
 
   const api = {
-    GROUPS, GROUP_BY_NAME, BY_KIND, SH, OUTPUT_ORDER, AJE_FIRST, AJE_LAST,
+    GROUPS, GROUP_BY_NAME, BY_KIND, SH, OUTPUT_ORDER, AJE_FIRST, AJE_LAST, CN_FIRST, NUMFMT, PCTFMT,
     mainCode, colLetter, colNum, readAccounts, mergeAje, detectLayout, detectMeta, ruleGroup, aiPrompt, parseAi,
-    mappingTable, ajeTemplate, buildWorkbook,
+    mappingTable, ajeTemplate, customNotesTemplate, parseCustomNotes, buildWorkbook, profilePrompt, parseProfile,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FSCore = api;
 })(this);
