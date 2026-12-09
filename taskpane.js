@@ -90,8 +90,10 @@ async function assertCanWrite(ctx, names) {
     if (!owned) throw new Error(`ไฟล์นี้มีชีต "${name}" ที่ไม่ได้สร้างโดย Add-in อยู่แล้ว — เพื่อไม่ให้เขียนทับงานเดิม ให้เปลี่ยนชื่อชีตนั้นก่อน (เช่น "${name} (เดิม)") หรือวาง TB ในไฟล์ใหม่`);
   }
 }
-const widthPt = chars => Math.round(chars * 5.7 + 4);
+// ความกว้าง Excel (หน่วยตัวอักษร) → พอยต์ ใช้สูตรเดียวกับ core.js เพื่อให้หน้ากระดาษคำนวณตรง
+const widthPt = chars => Math.floor(chars * 7 + 5) * 0.75;
 function setWidths(ws, widths) { Object.entries(widths || {}).forEach(([col, w]) => { ws.getRange(`${col}:${col}`).format.columnWidth = widthPt(w); }); }
+function setWidthsPt(ws, pts) { Object.entries(pts || {}).forEach(([col, p]) => { ws.getRange(`${col}:${col}`).format.columnWidth = p; }); }
 function chunk(arr, n) { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; }
 
 /** ใช้รูปแบบกับหลายเซลล์พร้อมกัน (style tokens ตาม core: b u i c num pct int bt bb bd grey red in) */
@@ -124,7 +126,7 @@ async function writeLayout(ctx, sh) {
   all.format.font.size = sh.font.size;
   all.format.rowHeight = sh.font.rowHeight;
   ws.showGridlines = false;
-  setWidths(ws, sh.widths);
+  setWidthsPt(ws, sh.widthsPt);
   // แถวเส้นใต้หัวรายงานของทุกหน้าเตี้ย (ตามแทมเพลต)
   sh.heights.forEach((h, i) => { if (h !== sh.font.rowHeight) ws.getRange(`A${i + 1}`).format.rowHeight = h; });
   (sh.hiddenCols || []).forEach(c => { ws.getRange(`${c}:${c}`).columnHidden = true; });

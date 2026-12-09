@@ -418,13 +418,17 @@
     const hOf = off => (spec.smallRows || [3, 4]).includes(off) ? 7.5 : spec.font.rowHeight;
     const heights = Array.from({ length: lastRow }, (_, i) => hOf(i % P));
     // ย่อให้ 1 หน้าในไฟล์ = 1 แผ่น A4 พอดี (กว้างและสูง)
+    // ความกว้างคอลัมน์เป็น "พอยต์" ชุดเดียวกับที่ Add-in ตั้งให้จริง → คำนวณขนาดย่อได้ตรง
+    const widthsPt = {};
+    Object.entries(spec.widths || {}).forEach(([c, w]) => { widthsPt[c] = colPx(w) * 0.75; });
     const lastC = colNum(spec.printCols);
-    let wPx = 0; for (let c = 1; c <= lastC; c++) wPx += colPx((spec.widths || {})[colLetter(c)] ?? 8.43);
+    let wPt = 0; for (let c = 1; c <= lastC; c++) wPt += widthsPt[colLetter(c)] ?? colPx(8.43) * 0.75;
     const pageH = heights.slice(0, P).reduce((a, b) => a + b, 0);
     const availW = 595.3 - (MARGINS.left + MARGINS.right) * 72, availH = 841.9 - (MARGINS.top + MARGINS.bottom) * 72;
-    const scale = Math.max(10, Math.min(100, Math.floor(Math.min(availW / (wPx * 0.75), availH / pageH) * 100)));
+    // เผื่อ 4% กันเครื่องที่ฟอนต์/ไดรเวอร์เครื่องพิมพ์ต่างกันเล็กน้อย
+    const scale = Math.max(10, Math.min(100, Math.floor(Math.min(availW / wPt, availH / pageH) * 96)));
     return { name: spec.name, cells, merges: merges.map(m => m.replace(/(\d+)/g, x => String(+x + 1))), breaks, lastRow, heights, scale, margins: MARGINS,
-      widths: spec.widths, printCols: spec.printCols, hiddenCols: spec.hiddenCols || [], font: spec.font, ids: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v + 1])) };
+      widths: spec.widths, widthsPt, printCols: spec.printCols, hiddenCols: spec.hiddenCols || [], font: spec.font, ids: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v + 1])) };
   }
 
   // ---------------------------------------------------------------- common header / footer
