@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ออกงบการเงิน</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+  :root { --pri:#0f6cbd; --pri-d:#0b4f8a; --ok:#107c41; --bad:#c50f1f; --mut:#616161; --bd:#e0e0e0; --bg:#f7f9fc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI","Leelawadee UI",Tahoma,sans-serif; font-size:13px; color:#242424; background:var(--bg); }
+  header { background:linear-gradient(135deg,#0b3d6b,#0f6cbd); color:#fff; padding:14px 16px; }
+  header h1 { margin:0; font-size:17px; }
+  header p { margin:2px 0 0; opacity:.85; font-size:12px; }
+  main { padding:10px 12px 30px; }
+  .card { background:#fff; border:1px solid var(--bd); border-radius:10px; padding:12px; margin-bottom:10px; }
+  .card h2 { margin:0 0 8px; font-size:14px; display:flex; align-items:center; gap:8px; }
+  .n { width:22px; height:22px; border-radius:50%; background:var(--pri); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:12px; flex:none; }
+  .card.done .n { background:var(--ok); }
+  .card.done .n::after { content:"✓"; } .card.done .n span { display:none; }
+  label { display:block; font-size:12px; color:var(--mut); margin:6px 0 2px; }
+  select, input[type=text], input[type=password], input[type=number] { width:100%; padding:6px 8px; border:1px solid #c7c7c7; border-radius:6px; font:inherit; background:#fff; }
+  .row { display:flex; gap:6px; } .row > * { flex:1; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 8px; }
+  button { font:inherit; border:0; border-radius:6px; padding:8px 12px; cursor:pointer; background:var(--pri); color:#fff; width:100%; margin-top:8px; font-weight:600; }
+  button:hover { background:var(--pri-d); }
+  button.sec { background:#fff; color:var(--pri); border:1px solid var(--pri); }
+  button:disabled { opacity:.5; cursor:default; }
+  .hint { font-size:11.5px; color:var(--mut); margin-top:6px; line-height:1.45; }
+  .chk { display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12.5px; color:#242424; }
+  .chk input { margin:0; }
+  #log { font-size:12px; line-height:1.5; white-space:pre-wrap; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .mut { color:var(--mut); }
+  ul.res { list-style:none; padding:0; margin:6px 0 0; } ul.res li { padding:3px 0; border-bottom:1px dashed #eee; font-size:12px; }
+  details summary { cursor:pointer; color:var(--pri); font-size:12.5px; margin-top:6px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:20px; background:#eef4fb; color:var(--pri-d); font-size:11.5px; margin:2px 2px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📊 ออกงบการเงิน</h1>
+  <p>งบทดลอง → จัด Group → งบการเงิน + หมายเหตุ</p>
+</header>
+<main>
+  <section class="card" id="c1">
+    <h2><span class="n"><span>1</span></span>เลือกงบทดลอง</h2>
+    <div class="row">
+      <div style="flex:2"><label>ชีตงบทดลอง</label><select id="sheet"></select></div>
+      <div style="flex:1"><label>&nbsp;</label><button class="sec" id="btnReload" style="margin:0">อ่านใหม่</button></div>
+    </div>
+    <div class="grid2">
+      <div><label>คอลัมน์รหัสบัญชี</label><select id="cCode"></select></div>
+      <div><label>คอลัมน์ชื่อบัญชี</label><select id="cName"></select></div>
+      <div><label>ปีนี้ — เดบิต</label><select id="cCurDr"></select></div>
+      <div><label>ปีนี้ — เครดิต</label><select id="cCurCr"></select></div>
+      <div><label>ปีก่อน — เดบิต</label><select id="cPrvDr"></select></div>
+      <div><label>ปีก่อน — เครดิต</label><select id="cPrvCr"></select></div>
+      <div><label>แถวแรกของข้อมูล</label><input type="number" id="start" min="1" value="3"></div>
+      <div><label>ปีบัญชี (พ.ศ.)</label><input type="number" id="year" placeholder="2568"></div>
+    </div>
+    <label>ชื่อกิจการ</label><input type="text" id="company">
+    <div class="hint" id="tbInfo">โปรแกรมเดาคอลัมน์ให้จากหัวตาราง (ยกมา = ปีก่อน, คงเหลือ = ปีนี้) ตรวจให้ถูกก่อนไปขั้นต่อไป</div>
+  </section>
+
+  <section class="card" id="c2">
+    <h2><span class="n"><span>2</span></span>จัด Group / Sub Group</h2>
+    <button id="btnMap">จัด Group อัตโนมัติ (ตามผังบัญชี)</button>
+    <div class="hint">สร้างชีต <b>Mapping</b> และเก็บ Group ที่เคยแก้เองไว้ บัญชีที่ใช้กฎผังบัญชีจัดไม่ได้จะเป็นช่องว่าง แก้เองได้จาก dropdown ในคอลัมน์ C</div>
+    <details>
+      <summary>🤖 ให้ AI จัดบัญชีที่ยังว่าง (ไม่บังคับ)</summary>
+      <div class="grid2">
+        <div><label>ผู้ให้บริการ</label><select id="aiProv"><option value="gemini">Google Gemini</option><option value="claude">Anthropic Claude</option></select></div>
+        <div><label>Model</label><input type="text" id="aiModel"></div>
+      </div>
+      <label>API key</label><input type="password" id="aiKey" placeholder="วาง API key">
+      <label class="chk"><input type="checkbox" id="aiRemember"> จำ key ไว้ในเครื่องนี้</label>
+      <label class="chk"><input type="checkbox" id="aiOnlyBlank" checked> จัดเฉพาะแถวที่ช่อง Group ยังว่าง</label>
+      <button class="sec" id="btnAI">ให้ AI จัด Group</button>
+      <div class="hint">ส่งให้ AI เฉพาะ <b>รหัสบัญชี ชื่อบัญชี และด้านเดบิต/เครดิต</b> โดยไม่ส่งยอดเงิน ชื่อลูกค้า หรือชื่อเจ้าหนี้รายตัว แล้วตรวจผลที่ AI จัดก่อนออกงบทุกครั้ง</div>
+    </details>
+  </section>
+
+  <section class="card" id="c3">
+    <h2><span class="n"><span>3</span></span>ออกงบการเงิน</h2>
+    <button id="btnFS">สร้างงบการเงิน + หมายเหตุ</button>
+    <div class="hint">สร้างชีต งบฐานะการเงิน · งบกำไรขาดทุน · หมายเหตุ · ตรวจสอบ เป็น<b>สูตรที่ลิงก์กลับไปที่ Mapping และ TB</b> ถ้าแก้ TB ตัวเลขจะอัปเดตเอง ส่วนถ้าเพิ่มบัญชีหรือย้าย Group ต้องกดปุ่มนี้ใหม่</div>
+  </section>
+
+  <section class="card" id="c4">
+    <h2><span class="n"><span>4</span></span>ตรวจผลลัพธ์</h2>
+    <div id="checks" class="mut">— ยังไม่ได้สร้างงบ —</div>
+  </section>
+
+  <section class="card"><div id="log" class="mut">พร้อมใช้งาน</div></section>
+</main>
+<script src="core.js"></script>
+<script src="taskpane.js"></script>
+</body>
+</html>
