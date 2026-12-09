@@ -68,6 +68,7 @@
     <label>อัปโหลดหนังสือรับรองบริษัท / Company profile (PDF หรือรูป)</label>
     <div class="file"><input type="file" id="profileFile" accept=".pdf,.png,.jpg,.jpeg,.webp"></div>
     <button class="sec" id="btnProfile">อ่านข้อมูลจากไฟล์ด้วย AI</button>
+    <div class="hint" id="profStatus"></div>
     <div class="hint">ใช้ AI ตามที่ตั้งค่าไว้ด้านล่าง ไฟล์จะถูกส่งไปให้ผู้ให้บริการ AI อ่าน ถ้าไม่อยากส่ง ให้กรอกเองในช่องด้านล่างได้เลย</div>
     <label>ชื่อกิจการ</label><input type="text" id="p_company">
     <div class="grid2">
@@ -82,7 +83,7 @@
       <div><label>กรรมการผู้ลงนาม คนที่ 1</label><input type="text" id="p_director" list="dirList"></div>
       <div><label>คนที่ 2 (ว่าง = ลงนามคนเดียว)</label><input type="text" id="p_director2" list="dirList"></div>
     </div>
-    <div class="hint" id="signHint"></div>
+    <div class="hint" id="signHint" style="white-space:pre-wrap"></div>
     <div class="grid2">
       <div><label>วันที่ในรายงาน (กรรมการอนุมัติงบ)</label><input type="text" id="p_repdate" placeholder="30 เมษายน 2569"></div>
       <div><label>ประชุมผู้ถือหุ้นครั้งที่</label><input type="text" id="p_meetno" placeholder="1/2569"></div>

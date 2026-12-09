@@ -10,7 +10,7 @@ const PCTFMT = C.PCTFMT;
 const PROFILE_KEYS = ['company', 'regno', 'regdate', 'addr1', 'addr2', 'business', 'director', 'director2', 'repdate', 'meetno', 'agmdate'];
 let pendingInputs = new Map();
 const WORK_FONT = 'Tahoma';
-const DEFAULT_MODEL = { gemini: 'gemini-2.5-flash', claude: 'claude-sonnet-5-5' };
+const DEFAULT_MODEL = { gemini: 'gemini-flash-latest', claude: 'claude-sonnet-5-5' };
 const COLS = ['cCode', 'cName', 'cCurDr', 'cCurCr', 'cPrvDr', 'cPrvCr', 'cMovDr', 'cMovCr'];
 let tbRows = [];
 
@@ -307,31 +307,60 @@ async function writeMapping(ctx, acc, cfg) {
 }
 
 // ================================================================ AI
+// รุ่น Gemini ที่ลองตามลำดับ (key ใหม่ใช้รุ่น 2.5 ไม่ได้แล้ว) — ถ้ารุ่นแรกใช้ไม่ได้จะลองรุ่นถัดไปเอง
+const GEMINI_FALLBACK = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+const OLD_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+
+/** แปล error จาก AI เป็นข้อความที่บอกวิธีแก้ */
+function aiError(prov, status, msg) {
+  const m = String(msg || '');
+  if (status === 400 && /API key not valid|API_KEY_INVALID/i.test(m)) return 'API key ไม่ถูกต้อง — คัดลอก key ใหม่จาก aistudio.google.com/apikey แล้ววางอีกครั้ง';
+  if (status === 401 || /invalid x-api-key|authentication/i.test(m)) return 'API key ไม่ถูกต้องหรือหมดอายุ — สร้าง key ใหม่แล้ววางอีกครั้ง';
+  if (status === 403) return 'API key นี้ไม่มีสิทธิ์ใช้งาน — ตรวจว่าเปิดใช้ Gemini API ในโปรเจกต์ของ key แล้ว (' + m.slice(0, 120) + ')';
+  if (status === 429 || /quota|rate limit|RESOURCE_EXHAUSTED/i.test(m)) return 'ใช้ AI เกินโควตาชั่วคราว — รอ 1–2 นาทีแล้วลองใหม่ (key ฟรีมีจำกัดจำนวนครั้งต่อนาที)';
+  if (status === 413 || /too large|request payload size/i.test(m)) return 'ไฟล์ใหญ่เกินไป — ลองสแกนใหม่ให้เล็กลง หรือส่งเฉพาะหน้าที่ 1–2';
+  if (/credit balance|billing/i.test(m)) return 'บัญชี AI ยังไม่มีเครดิต — เติมเครดิตในหน้า Billing ของผู้ให้บริการ หรือเปลี่ยนไปใช้ Gemini (มีแบบฟรี)';
+  return (prov === 'gemini' ? 'Gemini' : 'Claude') + ` ตอบกลับผิดพลาด (${status}): ${m.slice(0, 200)}`;
+}
+async function postJSON(url, headers, body) {
+  let res;
+  try { res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) }); }
+  catch (e) { throw new Error('เชื่อมต่อ AI ไม่ได้ — อินเทอร์เน็ตหลุด หรือเครือข่ายบริษัทบล็อกเว็บ AI (ให้ IT อนุญาต generativelanguage.googleapis.com / api.anthropic.com)'); }
+  let j = {}; try { j = await res.json(); } catch (e) { /* ignore */ }
+  return { res, j };
+}
 async function callAI(prompt, file) {
   const prov = $('aiProv').value, key = $('aiKey').value.trim();
-  const model = $('aiModel').value.trim() || DEFAULT_MODEL[prov];
-  if (!key) throw new Error('กรุณาใส่ API key ในส่วน "ตั้งค่า AI" ด้านล่าง');
+  if (!key) throw new Error('ยังไม่ได้ใส่ API key — เปิด "⚙️ ตั้งค่า AI" ท้ายแผง แล้ววาง key (Gemini ขอฟรีที่ aistudio.google.com/apikey)');
   rememberAI();
   if (prov === 'gemini') {
     const parts = file ? [{ inline_data: { mime_type: file.mime, data: file.b64 } }, { text: prompt }] : [{ text: prompt }];
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
-    });
-    const j = await res.json();
-    if (!res.ok) throw new Error('Gemini: ' + (j.error && j.error.message || res.status));
-    return j.candidates[0].content.parts.map(p => p.text || '').join('');
+    const typed = $('aiModel').value.trim();
+    const models = [...new Set([typed && !OLD_MODELS.includes(typed) ? typed : null, ...GEMINI_FALLBACK].filter(Boolean))];
+    let last = '';
+    for (const model of models) {
+      const { res, j } = await postJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        { contents: [{ parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } });
+      const msg = j.error && j.error.message;
+      // รุ่นนี้ใช้ไม่ได้ (ไม่มี/ถูกปิด/จำกัดสิทธิ์) → ลองรุ่นถัดไป
+      if (res.status === 404 || (!res.ok && /not found|not supported|no longer available|deprecated|not available|limited/i.test(msg || ''))) { last = `${model}: ${msg || res.status}`; continue; }
+      if (!res.ok) throw new Error(aiError('gemini', res.status, msg));
+      const cand = j.candidates && j.candidates[0];
+      if (!cand || !cand.content) throw new Error('Gemini ไม่ตอบกลับ' + (j.promptFeedback && j.promptFeedback.blockReason ? ` (ถูกบล็อก: ${j.promptFeedback.blockReason})` : '') + ' — ลองไฟล์ที่ชัดขึ้น หรือเปลี่ยนไปใช้ Claude');
+      if (model !== typed) { $('aiModel').value = model; store.set('model.gemini', model); }
+      return cand.content.parts.map(p => p.text || '').join('');
+    }
+    throw new Error('ไม่มีรุ่น Gemini ที่ key นี้ใช้ได้ — พิมพ์ชื่อรุ่นล่าสุดจาก ai.google.dev/gemini-api/docs/models ในช่อง Model (' + last.slice(0, 120) + ')');
   }
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: 8000, temperature: 0, messages: [{ role: 'user', content: file
+  const model = $('aiModel').value.trim() || DEFAULT_MODEL.claude;
+  const { res, j } = await postJSON('https://api.anthropic.com/v1/messages',
+    { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    { model, max_tokens: 8000, temperature: 0, messages: [{ role: 'user', content: file
       ? [{ type: file.mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: file.mime, data: file.b64 } }, { type: 'text', text: prompt }]
-      : prompt }] }),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error('Claude: ' + (j.error && j.error.message || res.status));
-  return j.content.map(c => c.text || '').join('');
+      : prompt }] });
+  if (!res.ok) throw new Error(aiError('claude', res.status, j.error && j.error.message));
+  return (j.content || []).map(c => c.text || '').join('');
 }
 
 function rememberAI() {
@@ -525,15 +554,28 @@ function fileToBase64(file) {
     r.readAsDataURL(file);
   });
 }
+function profStatus(msg, cls) { const el = $('profStatus'); el.className = 'hint ' + (cls || ''); el.textContent = msg; }
 async function readProfile() {
+  try { await readProfileInner(); }
+  catch (e) { profStatus('✘ ' + (e && e.message ? e.message : e), 'bad'); throw e; }
+}
+async function readProfileInner() {
   const f = $('profileFile').files[0];
-  if (!f) throw new Error('กรุณาเลือกไฟล์หนังสือรับรองก่อน');
-  if (f.size > 15 * 1024 * 1024) throw new Error('ไฟล์ใหญ่เกิน 15 MB');
-  const mime = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg');
+  if (!f) throw new Error('ยังไม่ได้เลือกไฟล์ — กดช่อง "Choose file" ด้านบนแล้วเลือกไฟล์หนังสือรับรองก่อน');
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+  const mime = MIME[ext] || (Object.values(MIME).includes(f.type) ? f.type : '');
+  if (!mime) throw new Error(`ไฟล์ .${ext} อ่านไม่ได้ — ใช้ได้เฉพาะ PDF, JPG, PNG (ถ้าเป็นรูปจาก iPhone .HEIC ให้แปลงเป็น JPG ก่อน, ถ้าเป็น Word ให้ Save as PDF)`);
+  if (f.size > 15 * 1024 * 1024) throw new Error(`ไฟล์ใหญ่ ${(f.size / 1048576).toFixed(1)} MB เกิน 15 MB — สแกนใหม่ให้ความละเอียดต่ำลง หรือส่งเฉพาะหน้าที่ 1–2`);
+  profStatus(`⏳ กำลังส่ง ${f.name} ให้ AI อ่าน… (ประมาณ 10–30 วินาที)`);
   log('กำลังให้ AI อ่านหนังสือรับรอง…');
   const b64 = await fileToBase64(f);
-  const p = C.parseProfile(await callAI(C.profilePrompt(), { mime, b64 }));
-  ['company', 'regno', 'regdate', 'addr1', 'addr2', 'business'].forEach(k => { if (p[k]) $('p_' + k).value = p[k]; });
+  const text = await callAI(C.profilePrompt(), { mime, b64 });
+  let p;
+  try { p = C.parseProfile(text); } catch (e) { throw new Error('AI อ่านไฟล์แล้วแต่ตอบกลับไม่เป็นรูปแบบที่ใช้ได้ — ลองกดอีกครั้ง หรือเปลี่ยนรุ่น AI'); }
+  const got = ['company', 'regno', 'regdate', 'addr1', 'addr2', 'business'].filter(k => p[k]);
+  if (!got.length && !p.directors.length) throw new Error('AI อ่านไฟล์แล้วแต่ไม่พบข้อมูลหนังสือรับรอง — ตรวจว่าเป็นไฟล์ที่ถูกต้องและอ่านออก (ไม่เบลอ ไม่กลับหัว)');
+  got.forEach(k => { $('p_' + k).value = p[k]; });
   const dl = $('dirList'); dl.innerHTML = '';
   p.directors.forEach(d => dl.appendChild(new Option(d, d)));
   if (p.directors[0] && !$('p_director').value) $('p_director').value = p.directors[0];
@@ -542,13 +584,14 @@ async function readProfile() {
   if (p.par) extra.par = p.par;
   if (p.shares) extra.regsh = p.shares; else if (p.capital && p.par) extra.regsh = Math.round(p.capital / p.par);
   await saveProfile(extra);
-  log(`อ่านหนังสือรับรองแล้ว — ตรวจข้อมูลในช่องให้ถูกต้อง แล้วเลือกผู้ลงนาม 1 หรือ 2 คน แล้วกด "บันทึกข้อมูลลงงบ"`, 'ok');
+  profStatus(`✔ อ่านแล้ว ${got.length}/6 ช่อง + กรรมการ ${p.directors.length} คน — ตรวจข้อมูล เลือกผู้ลงนาม แล้วกด "บันทึกข้อมูลลงงบ"`, 'ok');
+  log('อ่านหนังสือรับรองแล้ว', 'ok');
 }
 
 // ================================================================ init
 function initAIFields() {
   $('aiProv').value = store.get('prov') || 'gemini';
-  const apply = () => { const p = $('aiProv').value; $('aiModel').value = store.get('model.' + p) || DEFAULT_MODEL[p]; $('aiKey').value = store.get('key.' + p) || ''; };
+  const apply = () => { const p = $('aiProv').value; let m = store.get('model.' + p); if (!m || OLD_MODELS.includes(m)) m = DEFAULT_MODEL[p]; $('aiModel').value = m; $('aiKey').value = store.get('key.' + p) || ''; };
   apply();
   $('aiRemember').checked = store.get('remember') === '1';
   $('aiProv').onchange = apply;
