@@ -372,25 +372,32 @@
     };
     const lastContent = () => page * P + spec.contentEnd;
     const ids = {};
+    let lastKey = null;
+    const putCont = b => (b.contRows || []).forEach(cr => { put(cursor, Object.assign({}, cr, { id: undefined })); if (cr.merge) merges.push(`${cr.merge[0]}${cursor}:${cr.merge[1]}${cursor}`); cursor++; });
     (spec.blocks || []).forEach(b => {
       const title = b.title || pageTitle || spec.title;
       if (page < 0 || b.newPage || (b.title && b.title !== pageTitle)) startPage(title, b.caption, false);
       else if (b.caption && b.caption !== pageCaption) startPage(title, b.caption, false);
       const rows = b.rows.filter(Boolean);
       const capacity = spec.contentEnd - spec.contentStart + 1;
+      const contN = (b.contRows || []).length;
       const need = rows.length + (b.gap ? 1 : 0);
-      if (cursor + need - 1 > lastContent() && b.keep !== false && need <= capacity) startPage(pageTitle, pageCaption, true);
-      if (b.gap && cursor > page * P + spec.contentStart) cursor++;
+      let onNewPage = false;
+      if (cursor + need - 1 > lastContent() && b.keep !== false && rows.length + contN <= capacity) {
+        startPage(pageTitle, pageCaption, true);
+        // หมายเหตุข้อเดิมต่อขึ้นหน้าใหม่ → ใส่หัวข้อ "(ต่อ)" ก่อนเสมอ
+        if (b.noteKey && b.noteKey === lastKey) putCont(b);
+        onNewPage = true;
+      }
+      if (b.gap && !onNewPage && cursor > page * P + spec.contentStart) cursor++;
       rows.forEach(r => {
-        if (cursor > lastContent()) {
-          startPage(pageTitle, pageCaption, true);
-          (b.contRows || []).forEach(cr => { put(cursor, Object.assign({}, cr, { id: undefined })); if (cr.merge) merges.push(`${cr.merge[0]}${cursor}:${cr.merge[1]}${cursor}`); cursor++; });
-        }
+        if (cursor > lastContent()) { startPage(pageTitle, pageCaption, true); putCont(b); }
         put(cursor, r);
         if (r.id) ids[r.id] = cursor;
         if (r.merge) merges.push(`${r.merge[0]}${cursor}:${r.merge[1]}${cursor}`);
         cursor++;
       });
+      lastKey = b.noteKey || null;
     });
     const R = id => { if (!(id in ids)) throw new Error(`${spec.name}: ไม่พบแถว ${id}`); return ids[id] + 1; };
     R.has = id => id in ids;
@@ -821,6 +828,13 @@
 
       notes.forEach(n => {
         const k = n.key;
+        const start = blocks.length;
+        buildNote(n, k);
+        // ทุก block ของหมายเหตุข้อนี้: ถ้าต่อขึ้นหน้าใหม่ ให้มีหัวข้อ "N.  ชื่อ (ต่อ)" (+ หัวตารางถ้ามี)
+        const title = n.custom ? n.custom.title : (k === 'pol' ? 'สรุปนโยบายการบัญชีที่สำคัญ' : (n.g ? (n.g.kind === 'loan' || n.g.kind === 'hp' ? n.g.name + ' - สุทธิ' : n.g.name) : n.title));
+        blocks.slice(start).forEach(b => { b.noteKey = k; b.contRows = [Hc(k, title), ...(b.tableHead || [])]; });
+      });
+      function buildNote(n, k) {
         if (k === 'gen') {
           blocks.push({ gap: true, rows: [H(k, 'ข้อมูลทั่วไป'),
             T('B', `=${I('company')}&"  ทะเบียนเลขที่  "&${I('regno')}&"  เป็นนิติบุคคลประเภทบริษัทจำกัด"`),
@@ -853,14 +867,14 @@
               const kk = INP.ref('dep_' + a.code);
               rows.push({ c: { C: cName(a.code), E: `=IF(${kk}="","",${kk})`, F: `=IF(${kk}="","","ปี")` }, s: { E: 'c' } });
             });
-            blocks.push({ rows, gap: i === 0, contRows: [Hc(k, 'สรุปนโยบายการบัญชีที่สำคัญ')] });
+            blocks.push({ rows, gap: i === 0 });
           });
           return;
         }
         if (k === 'after') { blocks.push({ gap: true, rows: [H(k, 'เหตุการณ์ภายหลังรอบระยะเวลารายงาน'), placeholder('[ระบุเหตุการณ์ภายหลังวันสิ้นงวด ถ้าไม่มีให้เลือก "ไม่ใช่" ในชีตข้อมูลประกอบ]')] }); return; }
         if (k === 'appr') { blocks.push({ gap: true, rows: [H(k, 'การอนุมัติงบการเงิน'), T('B', `="งบการเงินนี้ได้รับการอนุมัติให้ออกโดยกรรมการของบริษัทฯ เมื่อวันที่ "&${dateOr('repdate')}`)] }); return; }
         if (n.custom) {
-          blocks.push({ gap: true, keep: false, contRows: [Hc(k, n.custom.title)], rows: [H(k, n.custom.title), ...n.custom.lines.map(l => T('B', l))] });
+          blocks.push({ gap: true, keep: false, rows: [H(k, n.custom.title), ...n.custom.lines.map(l => T('B', l))] });
           return;
         }
         // ---- หมายเหตุรายบัญชี
@@ -883,7 +897,7 @@
           rows1.push(tot('pct', cIds, ['E', 'G', 'I', 'K'], 'bt bb'));
           blocks.push({ gap: true, rows: rows1 });
           if (ppeAccum.length) {
-            const rows2 = [Hc(k, g.name), head('ค่าเสื่อมราคาสะสม', 'ค่าเสื่อมราคา')];
+            const rows2 = [head('ค่าเสื่อมราคาสะสม', 'ค่าเสื่อมราคา')];
             const dIds = [];
             const order = [...ppeCost.filter(c => pairs.has(c.code)).map(c => [pairs.get(c.code), c]), ...ppeAccum.filter(a => ![...pairs.values()].includes(a)).map(a => [a, null])];
             order.forEach(([a, c], i) => {
@@ -917,7 +931,7 @@
             totRow(isHp ? 'สุทธิ' : 'รวม', lines.map(l => l.id), 'nt_' + g.name, ' '),
             { id: 'ncur_' + g.name, c: { B: 'หัก  ส่วนที่ถึงกำหนดชำระภายในหนึ่งปี', I: `=${I(isHp ? 'hpcur' : 'loancur')}`, K: `=${I(isHp ? 'hpprv' : 'loanprv')}` }, s: { I: 'num bb', K: 'num bb' } },
             { c: { B: isHp ? 'หนี้สินตามสัญญาเช่าซื้อ - สุทธิจากส่วนที่ถึงกำหนดชำระภายในหนึ่งปี' : 'เงินกู้ยืมระยะยาวจากสถาบันการเงิน - สุทธิ', I: R => `=I${R('nt_' + g.name)}-I${R('ncur_' + g.name)}`, K: R => `=K${R('nt_' + g.name)}-K${R('ncur_' + g.name)}` }, s: { I: 'num bd', K: 'num bd' } },
-            placeholder(isHp ? '[ระบุ: ผู้ให้เช่าซื้อ ทรัพย์สิน จำนวนงวด ค่างวด และงวดคงเหลือ]' : '[ระบุ: ผู้ให้กู้ วงเงิน อัตราดอกเบี้ย การผ่อนชำระ หลักประกัน/ผู้ค้ำประกัน]')] });
+            placeholder(isHp ? '[ระบุ: ผู้ให้เช่าซื้อ ทรัพย์สิน จำนวนงวด ค่างวด และงวดคงเหลือ]' : '[ระบุ: ผู้ให้กู้ วงเงิน อัตราดอกเบี้ย การผ่อนชำระ หลักประกัน/ผู้ค้ำประกัน]')], tableHead: tableHead() });
           return;
         }
         const lines = acctLines(g, g.sign, idp);
@@ -925,8 +939,8 @@
         const rows = [H(k, g.name, ' ประกอบด้วย'), ...tableHead(), ...lines, totRow('รวม', lines.map(l => l.id), 'nt_' + g.name)];
         if (g.kind === 'rel') rows.push(placeholder('[ระบุ: ผู้ให้กู้ การทำสัญญา อัตราดอกเบี้ย และกำหนดชำระ]'));
         if (/เงินเบิกเกินบัญชี/.test(g.name)) rows.push(placeholder('[ระบุ: ธนาคาร วงเงิน อัตราดอกเบี้ย และหลักประกัน]'));
-        blocks.push({ gap: true, rows });
-      });
+        blocks.push({ gap: true, rows, tableHead: tableHead() });
+      }
       const spec = {
         name: SH.NT, title: 'หมายเหตุประกอบงบการเงิน', blocks, pageRows: 34, contentStart: 6, contentEnd: 30, font: STMT_FONT,
         widths: { A: 2.6, B: 4.4, C: 4.1, D: 25.1, E: 15.5, F: 4.4, G: 15, H: 1.7, I: 16, J: 1.7, K: 16, L: 2, M: 6, N: 20, O: 4 }, printCols: 'K', hiddenCols: ['M', 'N', 'O'],
