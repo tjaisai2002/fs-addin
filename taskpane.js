@@ -184,7 +184,7 @@ async function loadSheets() {
     const act = ctx.workbook.worksheets.getActiveWorksheet(); act.load('name');
     await ctx.sync();
     const skip = new Set(Object.values(SH));
-    const names = wss.items.map(w => w.name).filter(n => !skip.has(n));
+    const names = wss.items.map(w => w.name).filter(n => !skip.has(n) && n !== 'VAT_AI' && !/^ผลตรวจ VAT/.test(n));
     const sel = $('sheet'); sel.innerHTML = '';
     names.forEach(n => sel.add(new Option(n, n)));
     const saved = store.get('sheet');
@@ -331,14 +331,17 @@ async function postJSON(url, headers, body) {
   let j = {}; try { j = await res.json(); } catch (e) { /* ignore */ }
   return { res, j };
 }
-async function callAI(prompt, file) {
+/** opts: { model: บังคับรุ่น (ไม่เปลี่ยนช่อง Model หลัก), usage: {in,out,calls} สะสม token } */
+async function callAI(prompt, file, opts) {
+  opts = opts || {};
+  const fail = (prov, status, msg) => { const e = new Error(aiError(prov, status, msg)); e.status = status; return e; };
   const prov = $('aiProv').value, key = $('aiKey').value.trim();
   if (!key) throw new Error('ยังไม่ได้ใส่ API key — เปิด "⚙️ ตั้งค่า AI" ท้ายแผง แล้ววาง key (Gemini ขอฟรีที่ aistudio.google.com/apikey)');
   rememberAI();
   if (prov === 'gemini') {
     const parts = file ? [{ inline_data: { mime_type: file.mime, data: file.b64 } }, { text: prompt }] : [{ text: prompt }];
-    const typed = $('aiModel').value.trim();
-    const models = [...new Set([typed && !OLD_MODELS.includes(typed) ? typed : null, ...GEMINI_FALLBACK].filter(Boolean))];
+    const typed = opts.model || $('aiModel').value.trim();
+    const models = [...new Set([typed && !OLD_MODELS.includes(typed) ? typed : null, ...(opts.model ? [] : GEMINI_FALLBACK), ...(opts.model ? ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'] : [])].filter(Boolean))];
     let last = '';
     for (const model of models) {
       const { res, j } = await postJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -347,21 +350,24 @@ async function callAI(prompt, file) {
       const msg = j.error && j.error.message;
       // รุ่นนี้ใช้ไม่ได้ (ไม่มี/ถูกปิด/จำกัดสิทธิ์) → ลองรุ่นถัดไป
       if (res.status === 404 || (!res.ok && /not found|not supported|no longer available|deprecated|not available|limited/i.test(msg || ''))) { last = `${model}: ${msg || res.status}`; continue; }
-      if (!res.ok) throw new Error(aiError('gemini', res.status, msg));
+      if (!res.ok) throw fail('gemini', res.status, msg);
+      if (opts.usage && j.usageMetadata) { opts.usage.in += j.usageMetadata.promptTokenCount || 0; opts.usage.out += (j.usageMetadata.candidatesTokenCount || 0) + (j.usageMetadata.thoughtsTokenCount || 0); opts.usage.calls++; opts.usage.model = model; }
       const cand = j.candidates && j.candidates[0];
       if (!cand || !cand.content) throw new Error('Gemini ไม่ตอบกลับ' + (j.promptFeedback && j.promptFeedback.blockReason ? ` (ถูกบล็อก: ${j.promptFeedback.blockReason})` : '') + ' — ลองไฟล์ที่ชัดขึ้น หรือเปลี่ยนไปใช้ Claude');
-      if (model !== typed) { $('aiModel').value = model; store.set('model.gemini', model); }
+      if (model !== typed && !opts.model) { $('aiModel').value = model; store.set('model.gemini', model); }
+      if (opts.model && model !== opts.model) opts.usedModel = model;
       return cand.content.parts.map(p => p.text || '').join('');
     }
     throw new Error('ไม่มีรุ่น Gemini ที่ key นี้ใช้ได้ — พิมพ์ชื่อรุ่นล่าสุดจาก ai.google.dev/gemini-api/docs/models ในช่อง Model (' + last.slice(0, 120) + ')');
   }
-  const model = $('aiModel').value.trim() || DEFAULT_MODEL.claude;
+  const model = opts.model || $('aiModel').value.trim() || DEFAULT_MODEL.claude;
   const { res, j } = await postJSON('https://api.anthropic.com/v1/messages',
     { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
     { model, max_tokens: 8000, temperature: 0, messages: [{ role: 'user', content: file
       ? [{ type: file.mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: file.mime, data: file.b64 } }, { type: 'text', text: prompt }]
       : prompt }] });
-  if (!res.ok) throw new Error(aiError('claude', res.status, j.error && j.error.message));
+  if (!res.ok) throw fail('claude', res.status, j.error && j.error.message);
+  if (opts.usage && j.usage) { opts.usage.in += j.usage.input_tokens || 0; opts.usage.out += j.usage.output_tokens || 0; opts.usage.calls++; opts.usage.model = model; }
   return (j.content || []).map(c => c.text || '').join('');
 }
 
@@ -611,4 +617,5 @@ Office.onReady(info => {
   $('btnProfile').onclick = () => guard(readProfile);
   $('btnSaveProfile').onclick = () => guard(() => saveProfile());
   guard(async () => { await loadSheets(); await loadProfileFields(); });
+  if (window.VatUI) window.VatUI.init();
 });

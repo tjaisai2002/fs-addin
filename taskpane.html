@@ -34,6 +34,18 @@
   #log { font-size:12px; line-height:1.5; white-space:pre-wrap; }
   .ok { color:var(--ok); } .bad { color:var(--bad); } .mut { color:var(--mut); }
   ul.res { list-style:none; padding:0; margin:6px 0 0; } ul.res li { padding:3px 0; border-bottom:1px dashed #eee; font-size:12px; }
+  .tabs { display:flex; gap:4px; padding:8px 12px 0; background:var(--bg); position:sticky; top:0; z-index:5; }
+  .tabs button { margin:0; width:auto; flex:1; background:#e8eef6; color:#0b3d6b; border-radius:8px 8px 0 0; font-weight:600; }
+  .tabs button.on { background:#fff; color:var(--pri); box-shadow:0 -2px 0 var(--pri) inset; }
+  .hide { display:none !important; }
+  .seg { display:flex; gap:0; margin-top:4px; } .seg label { flex:1; margin:0; text-align:center; border:1px solid var(--pri); padding:6px; color:var(--pri); cursor:pointer; font-size:12.5px; }
+  .seg label:first-child { border-radius:6px 0 0 6px; } .seg label:last-child { border-radius:0 6px 6px 0; border-left:0; }
+  .seg input { display:none; } .seg input:checked + span { font-weight:700; } .seg label:has(input:checked) { background:var(--pri); color:#fff; }
+  .bar { height:8px; background:#e6e6e6; border-radius:4px; overflow:hidden; margin-top:8px; } .bar > div { height:100%; width:0; background:var(--ok); transition:width .3s; }
+  button.stop { background:var(--bad); }
+  .sum { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:8px; text-align:center; }
+  .sum div { border-radius:8px; padding:6px 2px; font-size:11.5px; } .sum b { display:block; font-size:18px; }
+  .s-ok { background:#e6f4ea; color:var(--ok); } .s-warn { background:#fff4ce; color:#8a6100; } .s-bad { background:#fde7e9; color:var(--bad); }
   details summary { cursor:pointer; color:var(--pri); font-size:12.5px; margin-top:6px; }
 </style>
 </head>
@@ -42,7 +54,9 @@
   <h1>📊 ออกงบการเงิน</h1>
   <p>งบทดลอง → ข้อมูลกิจการ → จัด Group → งบการเงิน + หมายเหตุ (รูปแบบงบแสงฟ้า)</p>
 </header>
+<nav class="tabs"><button id="tabBtnFS" class="on">📊 ออกงบ</button><button id="tabBtnVAT">🧾 ตรวจ VAT</button></nav>
 <main>
+<div id="tabFS">
   <section class="card" id="c1">
     <h2><span class="n"><span>1</span></span>เลือกงบทดลอง</h2>
     <div class="row">
@@ -115,9 +129,56 @@
     <div class="hint">ดาวน์โหลดไปแก้ต่อในเครื่อง: Excel บนเว็บ → File → Save As → <b>Download a copy</b> (ไฟล์ .xlsx รูปแบบเดิมทุกอย่าง)</div>
   </section>
 
+</div>
+
+<div id="tabVAT" class="hide">
+  <section class="card" id="v1">
+    <h2><span class="n"><span>1</span></span>รายงานภาษีซื้อ / ภาษีขาย</h2>
+    <div class="seg"><label><input type="radio" name="vkind" value="buy" checked><span>VAT ซื้อ</span></label><label><input type="radio" name="vkind" value="sell"><span>VAT ขาย</span></label></div>
+    <label>อัปโหลดรายงานจาก PEAK (.xlsx / .csv)</label>
+    <div class="file"><input type="file" id="vRepFile" accept=".xlsx,.xls,.csv"></div>
+    <label>หรือเลือกชีตในไฟล์นี้</label>
+    <select id="vRepSheet"></select>
+    <div class="hint" id="vRepInfo">ใช้รายงานภาษีซื้อ/ขายของ PEAK ได้ทันที โปรแกรมอื่นก็ได้ถ้ามีหัวคอลัมน์ เลขที่ใบกำกับ · วันที่ · เลขผู้เสียภาษี · มูลค่า · ภาษี</div>
+  </section>
+
+  <section class="card" id="v2">
+    <h2><span class="n"><span>2</span></span>ข้อมูลบริษัทเรา</h2>
+    <div class="grid2">
+      <div><label>เลขประจำตัวผู้เสียภาษี 13 หลัก</label><input type="text" id="vTax" maxlength="17"></div>
+      <div><label>งวดภาษี (ดด/ปปปป ค.ศ.)</label><input type="text" id="vPeriod" placeholder="11/2026"></div>
+    </div>
+    <label>ชื่อบริษัท (ตามใบกำกับ)</label><input type="text" id="vName">
+    <label>สาขาของบริษัท (ใบกำกับที่ออกให้สาขาเหล่านี้ถือว่าถูก)</label><input type="text" id="vBranches" value="00000" placeholder="00000, 00001">
+  </section>
+
+  <section class="card" id="v3">
+    <h2><span class="n"><span>3</span></span>ไฟล์สแกนใบกำกับภาษี</h2>
+    <div class="file"><input type="file" id="vScans" multiple accept=".pdf,.png,.jpg,.jpeg,.webp"></div>
+    <div class="hint" id="vScanInfo">เลือกได้หลายไฟล์ PDF หลายหน้าได้ (ระบบแยกให้ทีละหน้า) · ลำดับใบไม่ต้องตรงกับรายงาน</div>
+    <div class="grid2">
+      <div><label>รุ่น AI สำหรับอ่านใบกำกับ</label><input type="text" id="vModel"></div>
+      <div><label>ส่งพร้อมกัน (หน้า)</label><input type="number" id="vConc" min="1" max="8" value="4"></div>
+    </div>
+    <button id="vRun">🔎 อ่านใบกำกับด้วย AI แล้วตรวจ</button>
+    <button id="vStop" class="stop hide">⏹ หยุด (ที่อ่านแล้วเก็บไว้ กดใหม่จะทำต่อ)</button>
+    <div class="bar"><div id="vBar"></div></div>
+    <div class="hint" id="vProg"></div>
+    <button class="sec" id="vRecheck">ตรวจใหม่จากผลที่อ่านไว้ (ไม่เรียก AI ซ้ำ)</button>
+    <div class="hint">ผลที่ AI อ่านเก็บในชีต <b>VAT_AI</b> — ถ้าหยุดกลางทางหรือเน็ตหลุด กดใหม่จะอ่านต่อเฉพาะหน้าที่ยังไม่ได้อ่าน<br>
+      ใบกำกับของลูกค้าเป็นข้อมูลธุรกิจ แนะนำใช้ API key แบบเสียเงิน (Gemini แบบฟรีอาจนำข้อมูลไปใช้ปรับปรุงโมเดล)</div>
+  </section>
+
+  <section class="card" id="v4">
+    <h2><span class="n"><span>4</span></span>ผลตรวจ</h2>
+    <div id="vSum" class="mut">— ยังไม่ได้ตรวจ —</div>
+    <ul class="res" id="vIssues"></ul>
+  </section>
+</div>
+
   <section class="card">
     <details>
-      <summary>⚙️ ตั้งค่า AI (ใช้อ่านหนังสือรับรอง และช่วยจัด Group)</summary>
+      <summary>⚙️ ตั้งค่า AI (ใช้อ่านหนังสือรับรอง จัด Group และอ่านใบกำกับภาษี)</summary>
       <div class="grid2">
         <div><label>ผู้ให้บริการ</label><select id="aiProv"><option value="gemini">Google Gemini</option><option value="claude">Anthropic Claude</option></select></div>
         <div><label>Model</label><input type="text" id="aiModel"></div>
@@ -130,7 +191,9 @@
 
   <section class="card"><div id="log" class="mut">พร้อมใช้งาน</div></section>
 </main>
-<script src="core.js?v=7"></script>
-<script src="taskpane.js?v=7"></script>
+<script src="core.js?v=8"></script>
+<script src="vatcore.js?v=8"></script>
+<script src="taskpane.js?v=8"></script>
+<script src="vat.js?v=8"></script>
 </body>
 </html>
