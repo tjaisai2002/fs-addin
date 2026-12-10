@@ -10,6 +10,18 @@
   const thaiDigits = s => String(s ?? '').replace(/[๐-๙]/g, d => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d)));
   const digits = s => thaiDigits(s).replace(/\D/g, '');
   const normInv = s => thaiDigits(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  /** เลขที่แบบแยกส่วน ไม่สนเลข 0 นำหน้า: "เล่ม 01 เลขที่ 0234" = "01/234" = "1-234" */
+  const invTokens = s => (thaiDigits(s).toUpperCase().replace(/เล่มที่|เล่ม|เลขที่|BOOK|NO\.?/g, ' ').match(/[A-Z]+|\d+/g) || []).map(t => /^\d+$/.test(t) ? String(+t) : t).join('-');
+  function invMatch(a, b) {
+    if (!a || !b) return 0;
+    if (normInv(a) === normInv(b) || invTokens(a) === invTokens(b)) return 2;
+    const x = invTokens(a), y = invTokens(b);
+    // บนใบมีแค่เลขที่ (ไม่มีเล่ม) หรือกลับกัน: ส่วนท้ายตรงกัน
+    if (x && y && (x.endsWith('-' + y) || y.endsWith('-' + x))) return 1;
+    const p = normInv(a), q = normInv(b);
+    if (p.length >= 5 && q.length >= 5 && (p.includes(q) || q.includes(p))) return 1;
+    return 0;
+  }
   const num = v => { if (v === null || v === undefined || v === '') return null; const n = typeof v === 'number' ? v : parseFloat(thaiDigits(v).replace(/[,\s฿]/g, '')); return isFinite(n) ? n : null; };
   const near = (a, b, tol) => a !== null && b !== null && Math.abs(a - b) <= (tol ?? 0.015);
   const r2 = v => Math.round(v * 100) / 100;
@@ -120,13 +132,16 @@
       '{"invoices":[{',
       ' "doc_type":"ใบกำกับภาษีเต็มรูป|ใบกำกับภาษีอย่างย่อ|ใบลดหนี้|ใบเพิ่มหนี้|ใบเสร็จรับเงิน (ไม่ใช่ใบกำกับ)|ใบแจ้งหนี้ (ไม่ใช่ใบกำกับ)|หน้าต่อเนื่อง|อื่นๆ",',
       ' "has_tax_invoice_word":true,  "page_of":"เช่น 1/2 ถ้ามีระบุ ไม่มีให้ใส่ \"\"",',
-      ' "invoice_no":"เลขที่ใบกำกับตามที่พิมพ์", "date":"YYYY-MM-DD เป็นปี ค.ศ. (แปลง พ.ศ. ลบ 543)",',
+      ' "invoice_no":"เลขที่ใบกำกับ ถ้ามีทั้งเล่มที่และเลขที่ ให้ตอบ เล่ม/เลขที่ เช่น เล่มที่ 01 เลขที่ 234 → 01/234", "date":"YYYY-MM-DD เป็นปี ค.ศ. (แปลง พ.ศ. ลบ 543)",',
       ' "seller":{"name":"","tax_id":"ตัวเลข 13 หลักล้วน","branch":"00000 ถ้าสำนักงานใหญ่ หรือเลขสาขา 5 หลัก","address":""},',
       ' "buyer":{"name":"","tax_id":"","branch":"","address":""},',
       ' "items":"สรุปรายการสินค้า/บริการสั้นๆ ไม่เกิน 80 ตัวอักษร",',
       ' "base":ตัวเลขมูลค่าก่อน VAT, "vat":ตัวเลข VAT, "total":ตัวเลขรวม VAT, "vat_rate":7,',
       ' "handwritten":false, "unclear":"ช่องที่อ่านไม่ชัด ถ้ามี"}]}',
       'กติกา:',
+      '- seller = ผู้ออกใบกำกับ: ชื่อ/โลโก้/ที่อยู่/เลขประจำตัวผู้เสียภาษี ที่หัวกระดาษด้านบน (มักอยู่ใกล้คำว่า ใบกำกับภาษี) · buyer = ข้อมูลในกรอบ ลูกค้า / ผู้ซื้อ / นามผู้ซื้อ / Customer / Sold to / Bill to — อย่าสลับกัน',
+      '- เลขประจำตัวผู้เสียภาษี 13 หลัก ให้อ่านทีละหลักอย่างระวัง ตรวจว่าเป็นของผู้ขายหรือผู้ซื้อจากตำแหน่งบนเอกสาร ถ้าหลักใดไม่ชัดให้บอกใน unclear',
+      '- has_tax_invoice_word = true ถ้ามีคำว่า "ใบกำกับภาษี" หรือ "TAX INVOICE" ที่ใดก็ได้บนเอกสาร รวมถึงชื่อเอกสารแบบรวม เช่น ใบส่งของ/ใบกำกับภาษี, ใบเสร็จรับเงิน/ใบกำกับภาษี, ใบแจ้งหนี้/ใบกำกับภาษี (ซึ่งถือเป็นใบกำกับภาษีเต็มรูป)',
       '- ตัวเลขเงินเป็น number ไม่มีจุลภาค ถ้าอ่านไม่ได้ใส่ null · total = ยอดรวมภาษี "ก่อน" หักภาษี ณ ที่จ่าย',
       '- ถ้าในหน้ามีต้นฉบับและสำเนาของใบเดียวกัน ให้ตอบเป็นใบเดียว · ถ้ามีหลายใบที่เลขที่ต่างกัน ให้ตอบทุกใบใน invoices',
       '- หน้าที่เป็นหน้าต่อจากหน้าก่อน (เช่น หน้า 2/2 ไม่มียอดรวม) ให้ doc_type = "หน้าต่อเนื่อง" และใส่ invoice_no ถ้ามองเห็น',
@@ -179,14 +194,24 @@
    * report: readReport() · docs: groupPages()
    */
   function check(kind, report, docs, company, period) {
+    docs = docs.map(d => {
+      const us = company && company.tax;
+      if (!us) return d;
+      const sTax = d.seller.tax, bTax = d.buyer.tax;
+      const ourSide = kind === 'buy' ? 'buyer' : 'seller', other = kind === 'buy' ? 'seller' : 'buyer';
+      if (d[other].tax === us && d[ourSide].tax !== us) {
+        const c = Object.assign({}, d, { seller: d.buyer, buyer: d.seller, swapped: true });
+        return c;
+      }
+      return d;
+    });
     const party = d => kind === 'buy' ? d.seller : d.buyer;   // คู่ค้าบนใบกำกับ
     const self = d => kind === 'buy' ? d.buyer : d.seller;    // ฝั่งเรา บนใบกำกับ
     // ---- คะแนนจับคู่
     const pairs = [];
     report.forEach((r, ri) => docs.forEach((d, di) => {
       let s = 0;
-      const a = normInv(r.inv), b = normInv(d.inv);
-      if (a && b && a === b) s += 6; else if (a && b && a.length >= 5 && b.length >= 5 && (a.includes(b) || b.includes(a))) s += 4;
+            const im = invMatch(r.inv, d.inv); if (im === 2) s += 6; else if (im === 1) s += 4;
       if (r.tax && party(d).tax === r.tax) s += 3;
       if (near(d.total, r.total, 0.011)) s += 3;
       if (near(d.base, r.base, 0.011)) s += 1;
@@ -215,7 +240,8 @@
       // เลขที่
       if (repWeird) { st.inv = BAD; notes.push(`เลขที่ในรายงานมีอักขระไทยปน ("${r.inv}") — แก้ในโปรแกรมบัญชี`); }
       else if (!d) st.inv = NA;
-      else if (normInv(d.inv) === normInv(r.inv)) st.inv = OK;
+      else if (invMatch(d.inv, r.inv) === 2) st.inv = OK;
+      else if (invMatch(d.inv, r.inv) === 1 && /\//.test(r.inv) && !/\//.test(d.inv)) { st.inv = WARN; notes.push(`บนใบอ่านได้เลขที่ "${d.inv}" — ตรวจเล่มที่ (รายงานเป็น ${r.inv})`); }
       else if (!d.inv) { st.inv = WARN; notes.push('AI อ่านเลขที่ใบกำกับไม่ได้ (จับคู่จากยอดเงิน/เลขผู้เสียภาษี)'); }
       else { st.inv = WARN; notes.push(`เลขที่บนใบ "${d.inv}" ไม่ตรงกับรายงาน`); }
       if ((dupKey.get((kind === 'buy' ? r.tax : '') + '|' + normInv(r.inv)) || 0) > 1) { st.inv = BAD; notes.push('เลขที่ใบกำกับซ้ำในรายงาน'); }
@@ -227,7 +253,13 @@
         else st.party = OK;
       } else st.party = OK;
       if (d && st.party === OK) {
-        if (r.tax && pt.tax && pt.tax !== r.tax) { st.party = BAD; notes.push(`เลขผู้เสียภาษีบนใบ ${pt.tax} ไม่ตรงกับรายงาน`); }
+        if (r.tax && pt.tax && pt.tax !== r.tax) {
+          const diff = pt.tax.length === r.tax.length ? [...pt.tax].filter((c, i) => c !== r.tax[i]).length : 99;
+          const sf0 = self(d);
+          if (sf0.tax === r.tax) { st.party = WARN; notes.push(`เลข ${r.tax} อยู่บนใบแต่ AI จัดผิดช่อง — ดูภาพอีกครั้ง`); }
+          else if (diff <= 2 || !taxIdValid(pt.tax)) { st.party = WARN; notes.push(`AI อ่านเลขผู้เสียภาษี${kind === 'buy' ? 'ผู้ขาย' : 'ลูกค้า'}ได้ ${pt.tax} ต่างจากรายงาน ${diff <= 2 ? diff + ' หลัก' : ''} — น่าจะอ่านพลาด ดูภาพยืนยัน`); }
+          else { st.party = BAD; notes.push(`เลขผู้เสียภาษี${kind === 'buy' ? 'ผู้ขาย' : 'ลูกค้า'}บนใบ ${pt.tax} ≠ รายงาน ${r.tax}`); }
+        }
         else if (r.tax && !pt.tax) { st.party = WARN; notes.push('AI อ่านเลขผู้เสียภาษีคู่ค้าบนใบไม่ได้'); }
         if (r.branch && pt.branch && pt.branch !== r.branch) { st.party = st.party === BAD ? BAD : WARN; notes.push(`สาขาคู่ค้าบนใบ ${pt.branch} ≠ รายงาน ${r.branch}`); }
         if (r.name && pt.name && nameSim(r.name, pt.name) < 0.55 && !(r.tax && pt.tax === r.tax)) { st.party = st.party === BAD ? BAD : WARN; notes.push(`ชื่อบนใบ "${pt.name}" ต่างจากรายงาน`); }
@@ -266,7 +298,11 @@
         const sf = self(d); st.self = OK;
         if (company.tax) {
           if (!sf.tax) { st.self = WARN; notes.push('AI อ่านเลขผู้เสียภาษีของเราบนใบไม่ได้'); }
-          else if (sf.tax !== company.tax) { st.self = BAD; notes.push(`เลขผู้เสียภาษีของเราบนใบผิด (${sf.tax})`); }
+          else if (sf.tax !== company.tax) {
+            const diff = sf.tax.length === 13 ? [...sf.tax].filter((c, i) => c !== company.tax[i]).length : 99;
+            if (diff <= 2 || !taxIdValid(sf.tax)) { st.self = WARN; notes.push(`AI อ่านเลขผู้เสียภาษีของเราได้ ${sf.tax} (ต่าง ${diff} หลัก) — น่าจะอ่านพลาด ดูภาพยืนยัน`); }
+            else { st.self = BAD; notes.push(`เลขผู้เสียภาษี${kind === 'buy' ? 'ผู้ซื้อ' : 'ผู้ขาย'}บนใบเป็น ${sf.tax} ไม่ใช่ของบริษัทเรา (${company.tax})`); }
+          }
         }
         if (company.name && sf.name && nameSim(company.name, sf.name) < 0.5) { st.self = st.self === BAD ? BAD : WARN; notes.push(`ชื่อบริษัทเราบนใบ "${sf.name}" ไม่ตรง`); }
         if (kind === 'buy' && sf.branch && company.branches && company.branches.length && !company.branches.includes(sf.branch)) { st.self = st.self === BAD ? BAD : WARN; notes.push(`สาขาผู้ซื้อบนใบ ${sf.branch} ไม่อยู่ในสาขาของบริษัท`); }
@@ -284,17 +320,18 @@
       if (kind === 'buy') {
         if (!d) st.doc = NA;
         else if (/อย่างย่อ/.test(d.doc_type)) { st.doc = BAD; notes.push('ใบกำกับภาษีอย่างย่อ ใช้ขอคืนภาษีซื้อไม่ได้'); }
-        else if (/ไม่ใช่ใบกำกับ/.test(d.doc_type) || !d.has_word) { st.doc = BAD; notes.push(`เอกสารไม่ใช่ใบกำกับภาษี (${d.doc_type || 'ไม่มีคำว่าใบกำกับภาษี'})`); }
+        else if (!d.has_word) { st.doc = BAD; notes.push(`ไม่พบคำว่า "ใบกำกับภาษี" บนเอกสาร (${d.doc_type || '-'}) — ดูภาพยืนยัน`); }
         else st.doc = OK;
         const txt = (d ? d.items : '') + ' ' + r.name;
         st.forbid = FORBID.test(txt) ? WARN : OK;
         if (st.forbid === WARN) notes.push(`อาจเป็นภาษีซื้อต้องห้าม: ${(txt.match(FORBID) || [''])[0]} — พิจารณาว่าเกี่ยวกับกิจการ/รถยนต์นั่ง/ค่ารับรองหรือไม่`);
       }
+      if (d && d.swapped) notes.push('AI สลับช่องผู้ขาย/ผู้ซื้อ — ระบบสลับกลับให้แล้ว');
       if (d && d.handwritten) notes.push('ใบเขียนด้วยมือ — ควรดูภาพประกอบ');
       if (d && d.unclear) notes.push('AI อ่านไม่ชัด: ' + d.unclear);
       const vals = Object.values(st);
       const overall = vals.includes(BAD) ? BAD : (vals.includes(WARN) ? WARN : OK);
-      return { r, d, st, overall, notes };
+      return { r, d, di: di === undefined ? Infinity : di, st, overall, notes };
     });
     const extra = docs.filter((d, i) => !usedD.has(i));
     return { results, extra, gaps };
@@ -305,8 +342,8 @@
   function resultTable(kind, chk, meta) {
     const BUY = kind === 'buy';
     const head = BUY
-      ? ['ลำดับ', 'เลขที่ใบกำกับ', 'วันที่', 'ผู้ขาย', 'เลขผู้เสียภาษี', 'สาขา', 'ฐานภาษี', 'VAT', 'รวม', 'ไฟล์ / หน้า', 'พบใบกำกับ', 'เลขที่ตรง', 'ผู้ขาย ชื่อ/เลข/สาขา', 'ยอดเงินตรง', 'VAT = 7%', 'วันที่ / 6 เดือน', 'ผู้ซื้อ (เรา) บนใบ', 'ประเภทใบกำกับ', 'ภาษีซื้อต้องห้าม', 'ผลรวม', 'หมายเหตุ', 'รายการ (AI สรุป)']
-      : ['ลำดับ', 'เลขที่ใบกำกับ', 'วันที่', 'ลูกค้า', 'เลขผู้เสียภาษี', 'สาขา', 'ฐานภาษี', 'VAT', 'รวม', 'ไฟล์ / หน้า', 'พบใบกำกับ', 'เลขที่ตรง', 'ลูกค้า ชื่อ/เลข/สาขา', 'ยอดเงินตรง', 'VAT = 7%', 'วันที่ในงวด', 'ผู้ขาย (เรา) บนใบ', 'ข้อมูลผู้ซื้อครบ', 'เลขที่ต่อเนื่อง', 'ผลรวม', 'หมายเหตุ', 'รายการ (AI สรุป)'];
+      ? ['ลำดับในรายงาน', 'เลขที่ใบกำกับ', 'วันที่', 'ผู้ขาย', 'เลขผู้เสียภาษี', 'สาขา', 'ฐานภาษี', 'VAT', 'รวม', 'ไฟล์ / หน้า', 'พบใบกำกับ', 'เลขที่ตรง', 'ผู้ขาย ชื่อ/เลข/สาขา', 'ยอดเงินตรง', 'VAT = 7%', 'วันที่ / 6 เดือน', 'ผู้ซื้อ (เรา) บนใบ', 'ประเภทใบกำกับ', 'ภาษีซื้อต้องห้าม', 'ผลรวม', 'หมายเหตุ', 'รายการ (AI สรุป)']
+      : ['ลำดับในรายงาน', 'เลขที่ใบกำกับ', 'วันที่', 'ลูกค้า', 'เลขผู้เสียภาษี', 'สาขา', 'ฐานภาษี', 'VAT', 'รวม', 'ไฟล์ / หน้า', 'พบใบกำกับ', 'เลขที่ตรง', 'ลูกค้า ชื่อ/เลข/สาขา', 'ยอดเงินตรง', 'VAT = 7%', 'วันที่ในงวด', 'ผู้ขาย (เรา) บนใบ', 'ข้อมูลผู้ซื้อครบ', 'เลขที่ต่อเนื่อง', 'ผลรวม', 'หมายเหตุ', 'รายการ (AI สรุป)'];
     const keys = BUY ? ['found', 'inv', 'party', 'amt', 'vat7', 'date', 'self', 'doc', 'forbid'] : ['found', 'inv', 'party', 'amt', 'vat7', 'date', 'self', 'buyerInfo', 'seq'];
     const cnt = s => chk.results.filter(x => x.overall === s).length;
     const sum = (f) => r2(chk.results.reduce((a, x) => a + (f(x) || 0), 0));
@@ -319,7 +356,8 @@
     T([]);
     const hdrIdx = rows.length;
     T(head, Object.fromEntries(head.map((_, i) => [i, 'hdr'])));
-    chk.results.forEach(x => {
+    const ordered = meta.order === 'report' ? chk.results : chk.results.slice().sort((a, b) => a.di - b.di || a.r.row - b.r.row);
+    ordered.forEach(x => {
       const r = x.r, d = x.d;
       const loc = d ? `${d.file} : ${d.pages.join(',')}` : '';
       const cells = [r.no, r.inv, r.date ? fmtDate(r.date) : String(r.dateRaw ?? ''), r.name, r.tax, r.branchRaw, r.base, r.vat, r.total, loc,
@@ -358,6 +396,7 @@
     return ((tin * pin + tout * pout) / 1e6) * (rate || 35);
   }
 
-  const api = { OK, WARN, BAD, NA, taxIdValid, normBranch, parseDate, fmtDate, normInv, nameSim, detectReport, readReport, pagePrompt, parsePage, groupPages, check, resultTable, costTHB };
+  const PROMPT_VER = 2;
+  const api = { PROMPT_VER, invMatch, OK, WARN, BAD, NA, taxIdValid, normBranch, parseDate, fmtDate, normInv, nameSim, detectReport, readReport, pagePrompt, parsePage, groupPages, check, resultTable, costTHB };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.VatCore = api;
 })(this);

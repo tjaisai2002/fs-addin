@@ -123,10 +123,11 @@
     try {
       const pages = await scanPages();
       const cached = await readCache();
-      const todo = pages.filter(p => !cached.has(p.key)).length;
+      const old = pages.filter(p => cached.has(p.key) && !String(cached.get(p.key).model).includes('v' + V.PROMPT_VER)).length;
+      const todo = pages.filter(p => !cached.has(p.key)).length + ($('vReread').checked ? old : 0);
       const thb = V.costTHB(vmodel(), todo * EST_TOKENS.in, todo * EST_TOKENS.out, USD_THB);
       $('vScanInfo').innerHTML = `${files.length} ไฟล์ · ${pages.length} หน้า` + (pages.length - todo ? ` (อ่านไว้แล้ว ${pages.length - todo} หน้า)` : '') +
-        ` · ต้องอ่านอีก ${todo} หน้า ≈ <b>${thb < 1 ? thb.toFixed(2) : thb.toFixed(1)} บาท</b> (${esc(vmodel())} โดยประมาณ)`;
+        (old ? ` · <span class="bad">อ่านด้วยวิธีเก่า ${old} หน้า</span>` : '') + ` · ต้องอ่านอีก ${todo} หน้า ≈ <b>${thb < 1 ? thb.toFixed(2) : thb.toFixed(1)} บาท</b> (${esc(vmodel())} โดยประมาณ)`;
     } catch (e) { $('vScanInfo').innerHTML = `<span class="bad">✘ ${esc(e.message)}</span>`; }
   }
 
@@ -183,7 +184,7 @@
           const b64 = await p.get();
           const text = await callAI(prompt, { mime: p.mime, b64 }, { model: vmodel(), usage });
           V.parsePage(text);                                  // ตรวจว่า JSON ใช้ได้ก่อนเก็บ
-          cache.set(p.key, { file: p.file, page: p.page, model: usage.model || vmodel(), json: (String(text).match(/\{[\s\S]*\}/) || [''])[0] });
+          cache.set(p.key, { file: p.file, page: p.page, model: (usage.model || vmodel()) + ' · v' + V.PROMPT_VER, json: (String(text).match(/\{[\s\S]*\}/) || [''])[0] });
           return;
         } catch (e) {
           const st = e.status || 0;
@@ -291,6 +292,7 @@
     if (!co.tax) throw new Error('ใส่เลขประจำตัวผู้เสียภาษีของบริษัทในขั้นที่ 2 (ใช้ตรวจว่าใบกำกับออกให้/ออกโดยบริษัทเราจริง)');
     const pages = await scanPages();
     const cache = await readCache();
+    if (withAI && $('vReread').checked) pages.forEach(p => { const c = cache.get(p.key); if (c && !String(c.model).includes('v' + V.PROMPT_VER)) cache.delete(p.key); });
     let res = null;
     if (withAI) {
       stopFlag = false;
@@ -305,7 +307,7 @@
     const chk = V.check(k, list, docs, co, period);
     const now = new Date();
     const tbl = V.resultTable(k, chk, {
-      company: co.name || det.meta.company, period, when: now.toLocaleString('th-TH'),
+      company: co.name || det.meta.company, period, order: $('vOrder').value, when: now.toLocaleString('th-TH'),
       cost: res && res.usage.calls ? `ค่า AI รอบนี้ ≈ ${V.costTHB(res.usage.model, res.usage.in, res.usage.out, USD_THB).toFixed(2)} บาท` : '',
     });
     if (missing) tbl.rows[1].cells[0] += ` · ยังไม่ได้อ่าน ${missing} หน้า`;
@@ -334,6 +336,9 @@
     $('vRepFile').onchange = () => guard(readRepFile);
     $('vRepSheet').onchange = () => guard(readRepSheet);
     $('vScans').onchange = () => updateScanInfo();
+    $('vReread').onchange = () => updateScanInfo();
+    $('vOrder').value = store.get('vat.order') || 'scan';
+    $('vOrder').onchange = () => store.set('vat.order', $('vOrder').value);
     $('vRun').onclick = () => guard(() => runCheck(true));
     $('vRecheck').onclick = () => guard(() => runCheck(false));
     $('vStop').onclick = () => { stopFlag = true; $('vStop').disabled = true; prog('กำลังหยุด… รอหน้าที่กำลังอ่านอยู่ให้เสร็จ'); };
