@@ -26,6 +26,62 @@ const store = {
   get(k) { try { return localStorage.getItem('fsaddin.' + k); } catch (e) { return null; } },
   set(k, v) { try { if (v === null) localStorage.removeItem('fsaddin.' + k); else localStorage.setItem('fsaddin.' + k, v); } catch (e) { /* ignore */ } },
 };
+// ================================================================ ความจำรายลูกค้า (จัด Group / ชื่อบรรทัด / ข้อมูลประกอบ ของปีก่อน)
+const MEM_INPUT_KEYS = ['company', 'regno', 'regdate', 'addr1', 'addr2', 'business', 'director', 'director2', 'dirtitle', 'pend', 'pbegin', 'sme', 'par', 'paidsh', 'regsh', 'biztype'];
+const MEM_INPUT_RE = /^(show_|dep_)/;
+const normCo = s => String(s || '').replace(/บริษัท|จำกัด|\(มหาชน\)|มหาชน|ห้างหุ้นส่วน|หจก\.?|บจก\.?|co\.?|ltd\.?|limited|\s|\./gi, '').toLowerCase();
+const normAcct = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+function memKeyFrom(company) { const k = normCo(company); return k ? 'mem.' + k : ''; }
+function memLoad(company) { const k = memKeyFrom(company); if (!k) return null; try { return JSON.parse(store.get(k) || 'null'); } catch (e) { return null; } }
+function memSave(company, patch) {
+  const k = memKeyFrom(company); if (!k) return;
+  const m = Object.assign({ g: {}, n: {}, byName: {}, inputs: {} }, memLoad(company) || {});
+  if (patch.acc) patch.acc.forEach(a => { if (C.GROUP_BY_NAME[a.group]) { m.g[a.code] = a.group; m.byName[normAcct(a.tbName || a.name)] = a.group; if (a.name) m.n[a.code] = a.name; } });
+  if (patch.inputs) Object.assign(m.inputs, patch.inputs);
+  m.at = new Date().toISOString().slice(0, 10); m.company = company;
+  store.set(k, JSON.stringify(m));
+  showMem(company);
+}
+async function companyNow() {
+  let co = (tbRows && C.detectMeta(tbRows).company) || '';
+  if (!co) await Excel.run(async ctx => { const m = await readOldInputs(ctx); const c = m.get('company'); if (c && c.c) co = String(c.c); }).catch(() => {});
+  if (!co && $('p_company')) co = $('p_company').value;
+  return co;
+}
+function showMem(company) {
+  const el = $('memInfo'); if (!el) return;
+  const m = memLoad(company);
+  el.innerHTML = m ? `🧠 จำการจัดของ <b>${esc(m.company || company)}</b> ไว้ ${Object.keys(m.g).length} บัญชี · ข้อมูลประกอบ ${Object.keys(m.inputs).length} ช่อง (อัปเดต ${esc(m.at || '')})` : (company ? `ยังไม่มีความจำของ ${esc(company)} — ครั้งแรกใช้กฎผังบัญชี แล้วระบบจะจำ Group ที่คุณแก้ไว้ใช้ปีหน้า` : '');
+}
+let XLSXlib = null;
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = () => res(window.XLSX); s.onerror = () => rej(new Error('โหลดตัวอ่าน .xlsx ไม่ได้ — เครือข่ายอาจบล็อก cdn.jsdelivr.net')); document.head.appendChild(s); });
+}
+/** นำเข้าจากไฟล์งบปีก่อนที่ออกจาก Add-in: Mapping (Group/ชื่อ) + ข้อมูลประกอบ + ตัวเลขปีก่อนในงบกำไรขาดทุน */
+async function importPrevFile() {
+  const f = $('prevFile').files[0]; if (!f) return;
+  const X = await loadXLSX();
+  const wb = X.read(await f.arrayBuffer(), { type: 'array' });
+  const sheet = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) : null;
+  const map = sheet(SH.MAP), inp = sheet(SH.INP), pl = sheet(SH.PL);
+  if (!map) throw new Error(`ไฟล์ ${f.name} ไม่มีชีต Mapping — ต้องเป็นไฟล์งบที่ออกจาก Add-in`);
+  const acc = map.slice(1).filter(r => String(r[0]).trim()).map(r => ({ code: String(r[0]).trim(), name: String(r[1] || ''), tbName: String(r[1] || ''), group: String(r[2] || '').trim() }));
+  const inputs = {}; let company = '';
+  (inp || []).forEach(r => { const k = String(r[0] || '').trim(); const v = r[2]; if (!k || v === '' || v === undefined) return; if (k === 'company') company = String(v);
+    if (MEM_INPUT_KEYS.includes(k) || MEM_INPUT_RE.test(k)) inputs[k] = v;
+    if (k === 'loancur' && typeof v === 'number') inputs.loanprv = v;
+    if (k === 'hpcur' && typeof v === 'number') inputs.hpprv = v; });
+  // ตัวเลขปีนี้ของไฟล์ปีก่อน = ตัวเลขปีก่อนของปีนี้
+  const PY = [[/^รายได้จากการ(ขาย|ให้บริการ)|^รายได้จากการขายและการให้บริการ/, 'py_sales'], [/^รายได้อื่น/, 'py_oi'], [/^ต้นทุน(ขาย|การให้บริการ|บริการ)/, 'py_cogs'],
+    [/^ค่าใช้จ่ายในการขาย/, 'py_sell'], [/^ค่าใช้จ่ายในการบริหาร/, 'py_adm'], [/^ต้นทุนทางการเงิน/, 'py_fin'], [/^ค่าใช้จ่ายภาษีเงินได้/, 'py_tax']];
+  (pl || []).forEach(r => { const lbl = String(r[1] || r[0] || '').trim(); const v = r[5]; const hit = PY.find(([re]) => re.test(lbl)); if (hit && typeof v === 'number' && !(hit[1] in inputs)) inputs[hit[1]] = Math.round(v * 100) / 100; });
+  const co = company || await companyNow();
+  if (!co) throw new Error('ไม่รู้ชื่อบริษัท — กรอกชื่อในขั้นที่ 2 ก่อน');
+  memSave(co, { acc: acc.filter(a => C.GROUP_BY_NAME[a.group]), inputs });
+  log(`นำเข้าจาก ${f.name}: จัด Group ${acc.filter(a => C.GROUP_BY_NAME[a.group]).length} บัญชี · ข้อมูลประกอบ ${Object.keys(inputs).length} ช่อง (รวมตัวเลขปีก่อนในงบกำไรขาดทุน) → กด "จัด Group" แล้ว "สร้างงบ" ได้เลย`, 'ok');
+}
+
 function cfgFromUI() {
   const v = id => parseInt($(id).value, 10) || 0;
   return { code: v('cCode'), name: v('cName'), curDr: v('cCurDr'), curCr: v('cCurCr'), prvDr: v('cPrvDr'), prvCr: v('cPrvCr'), movDr: v('cMovDr'), movCr: v('cMovCr'), start: v('start') || 1 };
@@ -171,6 +227,7 @@ async function writeTable(ctx, sh, opts) {
   const rg = ws.getRangeByIndexes(0, 0, n, w);
   rg.format.font.name = WORK_FONT; rg.format.font.size = 10;
   if (opts && opts.textCols) opts.textCols.forEach(c => { ws.getRange(`${c}1:${c}${n}`).numberFormat = Array(n).fill(['@']); });
+  if (opts && opts.textCells) opts.textCells.forEach(a => { ws.getRange(a).numberFormat = [['@']]; });   // เลขทะเบียน/ครั้งที่ประชุม ไม่ให้ Excel แปลงเป็นตัวเลข/วันที่
   rg.formulas = grid;
   setWidths(ws, sh.widths);
   await ctx.sync();
@@ -261,23 +318,29 @@ async function buildMapping() {
   const cfg = cfgFromUI();
   if (!cfg.code || !cfg.curDr || !cfg.curCr) throw new Error('กรุณาเลือกคอลัมน์รหัสบัญชีและยอดปีนี้');
   await readTB(false);
-  let kept = 0, ruled = 0, blank = 0, acc;
+  let kept = 0, ruled = 0, blank = 0, fromMem = 0, acc;
   await Excel.run(async ctx => {
     await assertCanWrite(ctx, [SH.MAP]);
     await ensureAje(ctx);
     acc = C.mergeAje(C.readAccounts(tbRows, cfg), await readAje(ctx));
     if (!acc.length) throw new Error('ไม่พบบัญชีในชีตที่เลือก — ตรวจคอลัมน์รหัสและแถวแรกของข้อมูล');
     const old = await readMapping(ctx) || new Map();
+    const co = await companyNow();
+    const mem = memLoad(co) || { g: {}, n: {}, byName: {} };
     acc.forEach(a => {
       const o = old.get(a.code);
+      a.tbName = a.name;
       if (o && C.GROUP_BY_NAME[o.group]) { a.group = o.group; a.src = o.src || 'ผู้ใช้'; if (o.name) a.name = o.name; kept++; return; }
+      const mg = mem.g[a.code] || mem.byName[normAcct(a.name)];
+      if (C.GROUP_BY_NAME[mg]) { a.group = mg; a.src = 'ปีก่อน'; if (mem.n[a.code]) a.name = a.disp = mem.n[a.code]; fromMem++; return; }
       a.group = C.ruleGroup(a.code, a.name);
       a.src = a.group ? 'กฎผังบัญชี' : '';
       a.group ? ruled++ : blank++;
     });
     await writeMapping(ctx, acc, cfg);
   });
-  log(`จัด Group แล้ว ${acc.length} บัญชี · ใช้ของเดิม ${kept} · ตามกฎผังบัญชี ${ruled} · ยังว่าง ${blank}` +
+  showMem(await companyNow());
+  log(`จัด Group แล้ว ${acc.length} บัญชี · ใช้ของเดิม ${kept} · จำจากปีก่อน ${fromMem} · ตามกฎผังบัญชี ${ruled} · ยังว่าง ${blank}` +
     (blank ? '\n→ เลือก Group เองในชีต Mapping หรือให้ AI จัด' : ''), blank ? '' : 'ok');
   done('c3');
 }
@@ -425,12 +488,21 @@ async function generateFS() {
     await assertCanWrite(ctx, [SH.INP, SH.COGS, SH.SA, SH.PL, SH.SCE, SH.BS, SH.NT, SH.TAX, SH.CK]);
     const meta = C.detectMeta(tbRows);
     const oldInputs = await readOldInputs(ctx);
+    const coName = (oldInputs.get('company') && oldInputs.get('company').c) || await companyNow();
+    const memI = (memLoad(coName) || {}).inputs || {};
+    Object.entries(memI).forEach(([k, v]) => { const o = oldInputs.get(k); if (!o || o.c === '' || o.c === undefined || o.c === null) oldInputs.set(k, Object.assign({}, o || {}, { c: v })); });
     pendingInputs.forEach((v, k) => { if (v !== '' && v !== undefined) oldInputs.set(k, Object.assign({}, oldInputs.get(k) || {}, { c: v })); });
     pendingInputs = new Map();
     await ensureCustomNotes(ctx);
     const customNotes = C.parseCustomNotes(await usedValues(ctx, SH.CN));
     log('กำลังสร้างงบ…');
     const wb = C.buildWorkbook(acc, meta, oldInputs, customNotes);
+    // จำการจัด Group และข้อมูลประกอบของลูกค้ารายนี้ไว้ใช้ปีหน้า
+    try {
+      const keep = {}; oldInputs.forEach((o, k) => { if ((MEM_INPUT_KEYS.includes(k) || MEM_INPUT_RE.test(k)) && o && o.c !== '' && o.c !== undefined && !(typeof o.c === 'string' && o.c.startsWith('='))) keep[k] = o.c; });
+      memSave(coName || (oldInputs.get('company') || {}).c, { acc, inputs: keep });
+    } catch (e) { /* ignore */ }
+    await refreshCustomNoteChoices(ctx, wb.noteChoices || []);
     const S = wb.sheets;
     // สร้างชีตทั้งหมดก่อน เพื่อให้สูตรที่อ้างข้ามชีตไม่ error
     for (const name of [SH.AJE, SH.INP, SH.COGS, SH.SA, SH.PL, SH.SCE, SH.BS, SH.NT, SH.TAX, SH.CK]) {
@@ -439,7 +511,7 @@ async function generateFS() {
     }
     await ctx.sync();
     // ข้อมูลประกอบ
-    const inp = await writeTable(ctx, S.INP, { textCols: ['A'] });
+    const inp = await writeTable(ctx, S.INP, { textCols: ['A'], textCells: S.INP.table.map((r, i) => C.INPUT_TEXT_KEYS.includes(r[0]) ? `C${i + 1}` : null).filter(Boolean) });
     const n = S.INP.table.length;
     inp.getRange('A1:D1').format.font.bold = true;
     inp.getRange('A1:D1').format.fill.color = '#1F4E78'; inp.getRange('A1:D1').format.font.color = '#FFFFFF';
@@ -451,6 +523,7 @@ async function generateFS() {
         inp.getRange(`C${i + 1}`).format.fill.color = '#FFF2CC';
         if (/^(taxadd|taxless)/.test(r[0])) inp.getRange(`D${i + 1}`).format.fill.color = '#FFF2CC';
         if (/^(show_|sme$)/.test(r[0])) { try { inp.getRange(`C${i + 1}`).dataValidation.rule = { list: { inCellDropDown: true, source: 'ใช่,ไม่ใช่' } }; } catch (e) { /* ignore */ } }
+        if (r[0] === 'biztype') { try { inp.getRange(`C${i + 1}`).dataValidation.rule = { list: { inCellDropDown: true, source: 'ขายสินค้า,ให้บริการ,ขายสินค้าและให้บริการ,รับเหมาก่อสร้าง' } }; } catch (e) { /* ignore */ } }
       }
     });
     inp.freezePanes.freezeRows(1);
@@ -505,17 +578,40 @@ async function showChecks(ctx, wb) {
 }
 
 // ================================================================ หมายเหตุเพิ่มเติม (ผู้ใช้เขียนเอง)
+/** ชีตหมายเหตุเพิ่มเติม: หัวคอลัมน์ C + รายการให้เลือกว่าแทรกหลังหมายเหตุข้อไหน (เก็บรายชื่อไว้ที่คอลัมน์ Z ซ่อน) */
+async function refreshCustomNoteChoices(ctx, choices) {
+  const ws = ctx.workbook.worksheets.getItem(SH.CN);
+  const h = ws.getRange('C4'); h.load('values'); await ctx.sync();
+  if (!h.values[0][0]) {
+    ws.getRange('A2').values = [['คอลัมน์ C = แทรกหลังหมายเหตุข้อไหน (เลือกชื่อจากรายการ หรือพิมพ์เลขข้อ) · เว้นว่าง = ก่อน "เหตุการณ์ภายหลังรอบระยะเวลารายงาน" · เลขข้อรันใหม่เอง (กดสร้างงบใหม่หลังแก้)']];
+    h.values = [['แทรกหลังหมายเหตุ']];
+    const hh = ws.getRange('C4'); hh.format.fill.color = '#1F4E78'; hh.format.font.color = '#FFFFFF'; hh.format.font.bold = true;
+    ws.getRange(`C${C.CN_FIRST}:C200`).format.fill.color = '#FFF2CC';
+    setWidths(ws, { C: 40 });
+  }
+  ws.getRange('Z1:Z200').clear('Contents');
+  const list = choices.map((c, i) => [`${i + 1}. ${c}`]);
+  if (list.length) ws.getRange(`Z1:Z${list.length}`).values = list;
+  ws.getRange('Z:Z').columnHidden = true;
+  try {
+    const dv = ws.getRange(`C${C.CN_FIRST}:C200`).dataValidation; dv.clear();
+    dv.rule = { list: { inCellDropDown: true, source: `=$Z$1:$Z$${Math.max(1, list.length)}` } };
+    dv.errorAlert = { showAlert: false };
+  } catch (e) { /* ignore */ }
+  await ctx.sync();
+}
+
 async function ensureCustomNotes(ctx) {
   if (await sheetExists(ctx, SH.CN)) return;
   const ws = ctx.workbook.worksheets.add(SH.CN);
   ws.getRange(MARK_CELL).values = [[MARK]]; ws.getRange(MARK_CELL).format.font.color = '#FFFFFF';
   const t = C.customNotesTemplate();
-  ws.getRange(`A1:B${t.length}`).values = t;
+  ws.getRange(`A1:C${t.length}`).values = t;
   ws.getRange('A1:B200').format.font.name = WORK_FONT;
   ws.getRange('A1:A2').format.font.color = '#595959';
-  const h = ws.getRange('A4:B4'); h.format.fill.color = '#1F4E78'; h.format.font.color = '#FFFFFF'; h.format.font.bold = true;
-  ws.getRange(`A${C.CN_FIRST}:B200`).format.fill.color = '#FFF2CC';
-  setWidths(ws, { A: 45, B: 110 });
+  const h = ws.getRange('A4:C4'); h.format.fill.color = '#1F4E78'; h.format.font.color = '#FFFFFF'; h.format.font.bold = true;
+  ws.getRange(`A${C.CN_FIRST}:C200`).format.fill.color = '#FFF2CC';
+  setWidths(ws, { A: 45, B: 110, C: 40 });
   ws.freezePanes.freezeRows(4);
   await ctx.sync();
 }
@@ -546,7 +642,9 @@ async function saveProfile(extra) {
     vals.forEach((v, k) => {
       if (!m.has(k)) { pendingInputs.set(k, v); return; }
       if (v === '' && (k === 'company' || k === 'meetno')) return;
-      ws.getRange(`C${m.get(k).row}`).values = [[v]];
+      const cell = ws.getRange(`C${m.get(k).row}`);
+      if (C.INPUT_TEXT_KEYS.includes(k)) cell.numberFormat = [['@']];
+      cell.values = [[v]];
     });
     await ctx.sync();
   });
@@ -612,10 +710,12 @@ Office.onReady(info => {
   $('btnReload').onclick = () => guard(() => readTB(false));
   [...COLS, 'start'].forEach(id => { $(id).onchange = () => guard(() => readTB(false)); });
   $('btnMap').onclick = () => guard(buildMapping);
+  $('prevFile').onchange = () => guard(importPrevFile);
+  $('memClear').onclick = () => guard(async () => { const co = await companyNow(); const k = memKeyFrom(co); if (k) store.set(k, null); showMem(co); log('ล้างความจำของลูกค้ารายนี้แล้ว', 'mut'); });
   $('btnAI').onclick = () => guard(aiGroup);
   $('btnFS').onclick = () => guard(generateFS);
   $('btnProfile').onclick = () => guard(readProfile);
   $('btnSaveProfile').onclick = () => guard(() => saveProfile());
-  guard(async () => { await loadSheets(); await loadProfileFields(); });
+  guard(async () => { await loadSheets(); await loadProfileFields(); showMem(await companyNow()); });
   if (window.VatUI) window.VatUI.init();
 });

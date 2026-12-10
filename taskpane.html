@@ -109,10 +109,14 @@
 
   <section class="card" id="c3">
     <h2><span class="n"><span>3</span></span>จัด Group / Sub Group</h2>
-    <button id="btnMap">จัด Group อัตโนมัติ (ตามผังบัญชี)</button>
+    <div class="hint" id="memInfo" style="margin-top:0"></div>
+    <label>มีไฟล์งบปีก่อนที่ออกจาก Add-in? นำการจัด Group + ข้อมูลประกอบ + ตัวเลขปีก่อนมาใช้</label>
+    <div class="file"><input type="file" id="prevFile" accept=".xlsx"></div>
+    <button id="btnMap">จัด Group อัตโนมัติ (ปีก่อน → กฎผังบัญชี)</button>
     <div class="hint">สร้างชีต <b>Mapping</b> (Group ที่เคยแก้เองจะไม่ถูกทับ) และชีต <b>รายการปรับปรุง</b> สำหรับลง AJE / แยกแสดงรายการ — ลงรายการแล้วกดปุ่มนี้อีกครั้งเพื่อดึงบัญชีใหม่เข้า Mapping</div>
     <label class="chk"><input type="checkbox" id="aiOnlyBlank" checked> ให้ AI จัดเฉพาะแถวที่ช่อง Group ยังว่าง</label>
     <button class="sec" id="btnAI">🤖 ให้ AI จัด Group</button>
+    <div class="hint">ระบบจำ Group / ชื่อบรรทัดที่คุณแก้ และข้อมูลประกอบของลูกค้าแต่ละราย (แยกตามชื่อบริษัท เก็บในเครื่องนี้) ปีหน้าจัดให้เหมือนเดิมเอง · <a href="#" id="memClear">ล้างความจำของลูกค้ารายนี้</a></div>
   </section>
 
   <section class="card" id="c4">
@@ -195,9 +199,9 @@
 
   <section class="card"><div id="log" class="mut">พร้อมใช้งาน</div></section>
 </main>
-<script src="core.js?v=11"></script>
-<script src="vatcore.js?v=11"></script>
-<script src="taskpane.js?v=11"></script>
-<script src="vat.js?v=11"></script>
+<script src="core.js?v=16"></script>
+<script src="vatcore.js?v=16"></script>
+<script src="taskpane.js?v=16"></script>
+<script src="vat.js?v=16"></script>
 </body>
 </html>
