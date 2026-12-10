@@ -38,9 +38,21 @@ function memSave(company, patch) {
   const m = Object.assign({ g: {}, n: {}, byName: {}, inputs: {} }, memLoad(company) || {});
   if (patch.acc) patch.acc.forEach(a => { if (C.GROUP_BY_NAME[a.group]) { m.g[a.code] = a.group; m.byName[normAcct(a.tbName || a.name)] = a.group; if (a.name) m.n[a.code] = a.name; } });
   if (patch.inputs) Object.assign(m.inputs, patch.inputs);
+  if (patch.next) m.next = patch.next;
+  if (patch.year) m.year = patch.year;
   m.at = new Date().toISOString().slice(0, 10); m.company = company;
   store.set(k, JSON.stringify(m));
   showMem(company);
+}
+/** ปี พ.ศ. จากชื่อไฟล์ เช่น "งบทดลอง 09-12-69.xlsx" → 2569, "TB2568.xlsx" → 2568 */
+function yearFromFileName() {
+  let name = '';
+  try { name = decodeURIComponent((Office.context && Office.context.document && Office.context.document.url) || ''); } catch (e) { name = ''; }
+  name = name.split(/[\\/]/).pop().replace(/\?.*$/, '');
+  let m = name.match(/(?:^|\D)\d{1,2}[-._]\d{1,2}[-._](\d{2}|\d{4})(?:\D|$)/);
+  if (m) { let y = +m[1]; if (y < 100) y += 2500; if (y < 2400) y += 543; return y; }
+  m = name.match(/(25[5-9]\d)/); if (m) return +m[1];
+  return 0;
 }
 async function companyNow() {
   let co = (tbRows && C.detectMeta(tbRows).company) || '';
@@ -59,27 +71,54 @@ function loadXLSX() {
   return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = () => res(window.XLSX); s.onerror = () => rej(new Error('โหลดตัวอ่าน .xlsx ไม่ได้ — เครือข่ายอาจบล็อก cdn.jsdelivr.net')); document.head.appendChild(s); });
 }
 /** นำเข้าจากไฟล์งบปีก่อนที่ออกจาก Add-in: Mapping (Group/ชื่อ) + ข้อมูลประกอบ + ตัวเลขปีก่อนในงบกำไรขาดทุน */
+const PY_PL = [[/^รายได้จากการ(ขาย|ให้บริการ|บริการ|รับเหมา)|^รายได้จากการขายและการให้บริการ|^รายได้จากสัญญา/, 'py_sales'], [/^รายได้อื่น/, 'py_oi'], [/^ต้นทุน(ขาย|การให้บริการ|บริการ|งาน|การก่อสร้าง)/, 'py_cogs'],
+  [/^ค่าใช้จ่ายในการขาย/, 'py_sell'], [/^ค่าใช้จ่ายในการบริหาร/, 'py_adm'], [/^ต้นทุนทางการเงิน|^ดอกเบี้ยจ่าย/, 'py_fin'], [/^(ค่าใช้จ่าย)?ภาษีเงินได้/, 'py_tax']];
+/** อ่านตัวเลข "ปีนี้" (คอลัมน์แรกที่เป็นตัวเลข หลังป้ายชื่อ) จากงบของไฟล์ปีก่อน — ใช้ได้ทั้งไฟล์ของ Add-in และงบที่คนทำ */
+function readPrevStatements(pl, bs) {
+  const out = {}; let year = 0;
+  const label = r => String(r.slice(0, 4).find(v => typeof v === 'string' && v.trim()) || '').trim();
+  const firstNum = r => { for (let j = 4; j < Math.min(r.length, 9); j++) if (typeof r[j] === 'number') return r[j]; return undefined; };
+  (pl || []).forEach(r => { const l = label(r), v = firstNum(r); const hit = PY_PL.find(([re]) => re.test(l)); if (hit && v !== undefined && !(hit[1] in out)) out[hit[1]] = Math.round(v * 100) / 100; });
+  let prevLbl = '';
+  (bs || []).forEach(r => {
+    const l = label(r), v = firstNum(r);
+    if (!year) { const y = r.slice(4, 9).find(x => typeof x === 'number' && x > 2400 && x < 2700); if (y) year = y; }
+    if (v !== undefined) {
+      if (/^รวมสินทรัพย์$/.test(l)) out.py_ta = v;
+      if (/^รวมหนี้สิน$/.test(l)) out.py_tl = v;
+      if (/^ยังไม่ได้จัดสรร|^กำไร.*สะสม|^ขาดทุนสะสม/.test(l)) out.py_re = v;
+      const ctx = prevLbl + ' ' + l;
+      if (/หนึ่งปี/.test(ctx) && /เช่า/.test(ctx)) out.hpprv = v;
+      else if (/หนึ่งปี/.test(ctx) && /กู้/.test(ctx)) out.loanprv = v;
+    }
+    if (l) prevLbl = l;
+  });
+  Object.keys(out).forEach(k => { if (typeof out[k] === 'number') out[k] = Math.round(out[k] * 100) / 100; });
+  return { inputs: out, year };
+}
+/** นำเข้าจากไฟล์งบปีก่อน: ของ Add-in (ได้ Group + ข้อมูลประกอบ + ตัวเลข) หรือที่คนทำ (ได้ตัวเลขปีก่อน + ยอดตรวจยอดยกมา) */
 async function importPrevFile() {
   const f = $('prevFile').files[0]; if (!f) return;
   const X = await loadXLSX();
   const wb = X.read(await f.arrayBuffer(), { type: 'array' });
   const sheet = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) : null;
-  const map = sheet(SH.MAP), inp = sheet(SH.INP), pl = sheet(SH.PL);
-  if (!map) throw new Error(`ไฟล์ ${f.name} ไม่มีชีต Mapping — ต้องเป็นไฟล์งบที่ออกจาก Add-in`);
-  const acc = map.slice(1).filter(r => String(r[0]).trim()).map(r => ({ code: String(r[0]).trim(), name: String(r[1] || ''), tbName: String(r[1] || ''), group: String(r[2] || '').trim() }));
+  const find = re => { const n = wb.SheetNames.find(x => re.test(x)); return n ? sheet(n) : null; };
+  const map = sheet(SH.MAP), inp = sheet(SH.INP);
+  const pl = sheet(SH.PL) || find(/กำไรขาดทุน(?!.*เดือน)/), bs = sheet(SH.BS) || find(/ฐานะการเงิน|งบดุล/);
+  if (!map && !pl && !bs) throw new Error(`ไฟล์ ${f.name} ไม่มีงบการเงิน (หาชีตงบกำไรขาดทุน / งบฐานะการเงินไม่เจอ)`);
+  const acc = (map || []).slice(1).filter(r => String(r[0]).trim()).map(r => ({ code: String(r[0]).trim(), name: String(r[1] || ''), tbName: String(r[1] || ''), group: String(r[2] || '').trim() }));
   const inputs = {}; let company = '';
   (inp || []).forEach(r => { const k = String(r[0] || '').trim(); const v = r[2]; if (!k || v === '' || v === undefined) return; if (k === 'company') company = String(v);
-    if (MEM_INPUT_KEYS.includes(k) || MEM_INPUT_RE.test(k)) inputs[k] = v;
-    if (k === 'loancur' && typeof v === 'number') inputs.loanprv = v;
-    if (k === 'hpcur' && typeof v === 'number') inputs.hpprv = v; });
-  // ตัวเลขปีนี้ของไฟล์ปีก่อน = ตัวเลขปีก่อนของปีนี้
-  const PY = [[/^รายได้จากการ(ขาย|ให้บริการ)|^รายได้จากการขายและการให้บริการ/, 'py_sales'], [/^รายได้อื่น/, 'py_oi'], [/^ต้นทุน(ขาย|การให้บริการ|บริการ)/, 'py_cogs'],
-    [/^ค่าใช้จ่ายในการขาย/, 'py_sell'], [/^ค่าใช้จ่ายในการบริหาร/, 'py_adm'], [/^ต้นทุนทางการเงิน/, 'py_fin'], [/^ค่าใช้จ่ายภาษีเงินได้/, 'py_tax']];
-  (pl || []).forEach(r => { const lbl = String(r[1] || r[0] || '').trim(); const v = r[5]; const hit = PY.find(([re]) => re.test(lbl)); if (hit && typeof v === 'number' && !(hit[1] in inputs)) inputs[hit[1]] = Math.round(v * 100) / 100; });
+    if (MEM_INPUT_KEYS.includes(k) || MEM_INPUT_RE.test(k)) inputs[k] = v; });
+  const st = readPrevStatements(pl, bs);
+  if (!company && bs && bs[0]) company = String(bs[0].find(v => typeof v === 'string' && /บริษัท|ห้าง/.test(v)) || '').trim();
   const co = company || await companyNow();
   if (!co) throw new Error('ไม่รู้ชื่อบริษัท — กรอกชื่อในขั้นที่ 2 ก่อน');
-  memSave(co, { acc: acc.filter(a => C.GROUP_BY_NAME[a.group]), inputs });
-  log(`นำเข้าจาก ${f.name}: จัด Group ${acc.filter(a => C.GROUP_BY_NAME[a.group]).length} บัญชี · ข้อมูลประกอบ ${Object.keys(inputs).length} ช่อง (รวมตัวเลขปีก่อนในงบกำไรขาดทุน) → กด "จัด Group" แล้ว "สร้างงบ" ได้เลย`, 'ok');
+  memSave(co, { acc: acc.filter(a => C.GROUP_BY_NAME[a.group]), inputs, next: { year: st.year ? st.year + 1 : 0, inputs: st.inputs } });
+  const nGroup = acc.filter(a => C.GROUP_BY_NAME[a.group]).length;
+  log(`นำเข้าจาก ${f.name}${map ? '' : ' (งบที่คนทำ)'}: ` + (nGroup ? `จัด Group ${nGroup} บัญชี · ` : '') +
+    `ตัวเลขปีก่อน ${Object.keys(st.inputs).length} รายการ${st.year ? ` (งบปี ${st.year} → ใช้เป็นปีก่อนของปี ${st.year + 1})` : ''} → กด "สร้างงบ" ได้เลย` +
+    (st.inputs.py_ta ? `\nจะตรวจยอดยกมากับงบปีก่อน: รวมสินทรัพย์ ${fmtN(st.inputs.py_ta)}` : ''), 'ok');
 }
 
 function cfgFromUI() {
@@ -285,7 +324,7 @@ async function readMapping(ctx) {
   const out = new Map();
   vals.slice(1).forEach(r => {
     const code = String(r[0] ?? '').trim();
-    if (code) out.set(code, { code, name: String(r[1] ?? ''), group: String(r[2] ?? '').trim(), src: String(r[3] ?? ''), cur: Number(r[4]) || 0, prv: Number(r[5]) || 0, dr: Number(r[6]) || 0, cr: Number(r[7]) || 0 });
+    if (code) out.set(code, { code, name: String(r[1] ?? ''), group: String(r[2] ?? '').trim(), src: String(r[3] ?? ''), ruleG: String(r[12] ?? '').trim(), cur: Number(r[4]) || 0, prv: Number(r[5]) || 0, dr: Number(r[6]) || 0, cr: Number(r[7]) || 0 });
   });
   return out;
 }
@@ -330,7 +369,10 @@ async function buildMapping() {
     acc.forEach(a => {
       const o = old.get(a.code);
       a.tbName = a.name;
-      if (o && C.GROUP_BY_NAME[o.group]) { a.group = o.group; a.src = o.src || 'ผู้ใช้'; if (o.name) a.name = o.name; kept++; return; }
+      // Group ที่มาจากกฎและผู้ใช้ไม่ได้แก้ → จัดใหม่ตามกฎล่าสุด · ที่ผู้ใช้แก้เอง/จำจากปีก่อน → คงไว้
+      const userSet = o && C.GROUP_BY_NAME[o.group] && !(o.src === 'กฎผังบัญชี' && o.ruleG && o.ruleG === o.group);
+      if (userSet) { a.group = o.group; a.src = (o.src === 'กฎผังบัญชี' ? 'ผู้ใช้' : o.src) || 'ผู้ใช้'; if (o.name) a.name = a.disp = o.name; kept++; return; }
+      if (o && o.name && o.name !== a.name) a.name = a.disp = o.name;
       const mg = mem.g[a.code] || mem.byName[normAcct(a.name)];
       if (C.GROUP_BY_NAME[mg]) { a.group = mg; a.src = 'ปีก่อน'; if (mem.n[a.code]) a.name = a.disp = mem.n[a.code]; fromMem++; return; }
       a.group = C.ruleGroup(a.code, a.name);
@@ -366,6 +408,10 @@ async function writeMapping(ctx, acc, cfg) {
     dv.rule = { list: { inCellDropDown: true, source: `=$K$2:$K$${gl.length}` } };
   } catch (e) { console.warn('dataValidation', e); }
   setWidths(ws, { A: 13, B: 42, C: 46, D: 11, E: 17, F: 17, G: 15, H: 15, I: 2, J: 2, K: 46, L: 6 });
+  // คอลัมน์ M (ซ่อน): Group ที่กฎให้ไว้ตอนเขียน — ถ้าผู้ใช้ไม่ได้แก้ รอบหน้าใช้กฎใหม่ได้ (กฎฉลาดขึ้น) ถ้าแก้แล้วจะคงค่าของผู้ใช้
+  const ruleCol = [['กฎ']].concat(acc.map(a => [a.src === 'กฎผังบัญชี' ? a.group : '']));
+  ws.getRange(`M1:M${ruleCol.length}`).values = ruleCol;
+  ws.getRange('M:M').columnHidden = true;
   ws.freezePanes.freezeRows(1);
   ws.activate();
   await ctx.sync();
@@ -487,10 +533,21 @@ async function generateFS() {
     if (blank.length) log(`⚠ มี ${blank.length} บัญชีที่ยังไม่มี Group (เช่น ${blank.slice(0, 3).map(a => a.code).join(', ')}) — ยอดจะไม่อยู่ในงบ`, 'bad');
     await assertCanWrite(ctx, [SH.INP, SH.COGS, SH.SA, SH.PL, SH.SCE, SH.BS, SH.NT, SH.TAX, SH.CK]);
     const meta = C.detectMeta(tbRows);
+    // ปีบัญชีแบบคนดู: หัวงบทดลอง → ชื่อไฟล์ (เช่น งบทดลอง 09-12-69) → ปีถัดจากงบที่ทำครั้งก่อน
+    let yearSrc = meta.yearBE ? 'หัวงบทดลอง' : '';
+    if (!meta.yearBE) { const y = yearFromFileName(); if (y) { meta.yearBE = y; yearSrc = 'ชื่อไฟล์'; } }
+    if (meta.yearBE) meta.yearForce = true;
     const oldInputs = await readOldInputs(ctx);
     const coName = (oldInputs.get('company') && oldInputs.get('company').c) || await companyNow();
-    const memI = (memLoad(coName) || {}).inputs || {};
-    Object.entries(memI).forEach(([k, v]) => { const o = oldInputs.get(k); if (!o || o.c === '' || o.c === undefined || o.c === null) oldInputs.set(k, Object.assign({}, o || {}, { c: v })); });
+    const memAll = memLoad(coName) || {};
+    const memI = memAll.inputs || {};
+    const isBlank = (k, o) => !o || o.c === '' || o.c === undefined || o.c === null || (/^(py_|hpprv|loanprv)/.test(k) && Number(o.c) === 0);
+    Object.entries(memI).forEach(([k, v]) => { const o = oldInputs.get(k); if (isBlank(k, o)) oldInputs.set(k, Object.assign({}, o || {}, { c: v })); });
+    if (!meta.yearBE && memAll.next && memAll.next.year) { meta.yearBE = memAll.next.year; yearSrc = 'ต่อจากงบปีก่อน'; }
+    const yNow = meta.yearBE || Number((oldInputs.get('year') || {}).c) || 0;
+    if (memAll.next && memAll.next.inputs && (!memAll.next.year || !yNow || memAll.next.year === yNow))
+      Object.entries(memAll.next.inputs).forEach(([k, v]) => { const o = oldInputs.get(k); if (isBlank(k, o)) oldInputs.set(k, Object.assign({}, o || {}, { c: v })); });
+    if (yearSrc) log(`ปีบัญชี ${meta.yearBE} (จาก${yearSrc})`, 'mut');
     pendingInputs.forEach((v, k) => { if (v !== '' && v !== undefined) oldInputs.set(k, Object.assign({}, oldInputs.get(k) || {}, { c: v })); });
     pendingInputs = new Map();
     await ensureCustomNotes(ctx);
@@ -552,7 +609,24 @@ async function generateFS() {
     await ctx.sync();
     done('c4');
     await showChecks(ctx, wb);
+    try { await rememberResults(ctx, S, coName); } catch (e) { console.warn('remember', e); }
   });
+}
+/** จำตัวเลขปีนี้ (กำไรขาดทุน / รวมสินทรัพย์ หนี้สิน กำไรสะสม / ส่วนที่ถึงกำหนดใน 1 ปี) ไว้เป็นตัวเลขปีก่อนของปีหน้า */
+async function rememberResults(ctx, S, coName) {
+  if (!coName) return;
+  const get = (sheet, col, row) => { const r = ctx.workbook.worksheets.getItem(sheet).getRange(`${col}${row}`); r.load('values'); return r; };
+  const pl = { py_sales: 'sales', py_oi: 'oi', py_cogs: 'cogs', py_sell: 'sell', py_adm: 'adm', py_fin: 'fin', py_tax: 'tax' };
+  const bs = { py_ta: 'ta', py_tl: 'tl', py_re: 're' };
+  const reads = [];
+  Object.entries(pl).forEach(([k, id]) => { if (S.PL.ids[id]) reads.push([k, get(SH.PL, 'F', S.PL.ids[id])]); });
+  Object.entries(bs).forEach(([k, id]) => { if (S.BS.ids[id]) reads.push([k, get(SH.BS, 'F', S.BS.ids[id])]); });
+  const inp = new Map(S.INP.table.map((r, i) => [r[0], i + 1]));
+  [['hpprv', 'hpcur'], ['loanprv', 'loancur'], ['__year', 'year']].forEach(([k, src]) => { if (inp.has(src)) reads.push([k, get(SH.INP, 'C', inp.get(src))]); });
+  await ctx.sync();
+  const out = {}; let year = 0;
+  reads.forEach(([k, r]) => { const v = r.values[0][0]; if (k === '__year') year = Number(v) || 0; else if (typeof v === 'number') out[k] = Math.round(v * 100) / 100; });
+  memSave(coName, { next: { year: year ? year + 1 : 0, inputs: out }, year });
 }
 
 // ================================================================ Step 4
