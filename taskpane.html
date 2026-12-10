@@ -134,12 +134,13 @@
 <div id="tabVAT" class="hide">
   <section class="card" id="v1">
     <h2><span class="n"><span>1</span></span>รายงานภาษีซื้อ / ภาษีขาย</h2>
-    <div class="seg"><label><input type="radio" name="vkind" value="buy" checked><span>VAT ซื้อ</span></label><label><input type="radio" name="vkind" value="sell"><span>VAT ขาย</span></label></div>
-    <label>อัปโหลดรายงานจาก PEAK (.xlsx / .csv)</label>
-    <div class="file"><input type="file" id="vRepFile" accept=".xlsx,.xls,.csv"></div>
-    <label>หรือเลือกชีตในไฟล์นี้</label>
-    <select id="vRepSheet"></select>
-    <div class="hint" id="vRepInfo">ใช้รายงานภาษีซื้อ/ขายของ PEAK ได้ทันที โปรแกรมอื่นก็ได้ถ้ามีหัวคอลัมน์ เลขที่ใบกำกับ · วันที่ · เลขผู้เสียภาษี · มูลค่า · ภาษี</div>
+    <div class="hint" style="margin-top:0">เปิดไฟล์รายงานภาษีซื้อหรือภาษีขายที่ Export จาก PEAK ใน Excel ก่อน แล้วค่อยเปิด Add-in — ระบบอ่านชีตที่เปิดอยู่ และเขียนผลตรวจต่อท้ายทางขวาของแต่ละรายการ</div>
+    <div class="row">
+      <div style="flex:2"><label>ชีตรายงาน</label><select id="vRepSheet"></select></div>
+      <div style="flex:1"><label>&nbsp;</label><button class="sec" id="vRepReload" style="margin:0">อ่านใหม่</button></div>
+    </div>
+    <div class="seg" style="margin-top:8px"><label><input type="radio" name="vkind" value="buy" checked><span>VAT ซื้อ</span></label><label><input type="radio" name="vkind" value="sell"><span>VAT ขาย</span></label></div>
+    <div class="hint" id="vRepInfo">—</div>
   </section>
 
   <section class="card" id="v2">
@@ -161,8 +162,8 @@
       <div><label>ส่งพร้อมกัน (หน้า)</label><input type="number" id="vConc" min="1" max="8" value="4"></div>
     </div>
     <label class="chk"><input type="checkbox" id="vReread"> อ่านใหม่หน้าที่อ่านด้วยวิธีเก่า (หลังอัปเดต Add-in)</label>
-    <label>เรียงผลตรวจตาม</label>
-    <select id="vOrder"><option value="scan">ลำดับใบในไฟล์สแกน</option><option value="report">ลำดับในรายงาน PEAK</option></select>
+    <label>แสดงผลตรวจ</label>
+    <select id="vOut"><option value="inline">ต่อท้ายในรายงาน (ทางขวาของแต่ละรายการ)</option><option value="sheet">ชีตใหม่ เรียงตามลำดับใบในไฟล์สแกน</option></select>
     <button id="vRun">🔎 อ่านใบกำกับด้วย AI แล้วตรวจ</button>
     <button id="vStop" class="stop hide">⏹ หยุด (ที่อ่านแล้วเก็บไว้ กดใหม่จะทำต่อ)</button>
     <div class="bar"><div id="vBar"></div></div>
@@ -194,9 +195,9 @@
 
   <section class="card"><div id="log" class="mut">พร้อมใช้งาน</div></section>
 </main>
-<script src="core.js?v=9"></script>
-<script src="vatcore.js?v=9"></script>
-<script src="taskpane.js?v=9"></script>
-<script src="vat.js?v=9"></script>
+<script src="core.js?v=10"></script>
+<script src="vatcore.js?v=10"></script>
+<script src="taskpane.js?v=10"></script>
+<script src="vat.js?v=10"></script>
 </body>
 </html>

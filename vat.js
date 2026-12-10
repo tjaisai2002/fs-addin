@@ -29,41 +29,36 @@
   const vmodel = () => $('vModel').value.trim() || VAT_MODEL[$('aiProv').value];
 
   // ============================================================ รายงาน
-  async function listSheets() {
+  async function listSheets(preferActive) {
+    let act = '';
     await Excel.run(async ctx => {
-      const wss = ctx.workbook.worksheets; wss.load('items/name'); await ctx.sync();
+      const wss = ctx.workbook.worksheets; wss.load('items/name');
+      const a = ctx.workbook.worksheets.getActiveWorksheet(); a.load('name');
+      await ctx.sync(); act = a.name;
       const sel = $('vRepSheet'); const keep = sel.value; sel.innerHTML = '';
-      sel.add(new Option('— ใช้ไฟล์ที่อัปโหลด —', ''));
       wss.items.map(w => w.name).filter(n => n !== CACHE && !/^ผลตรวจ VAT/.test(n)).forEach(n => sel.add(new Option(n, n)));
-      sel.value = keep;
+      const names = [...sel.options].map(o => o.value);
+      sel.value = preferActive && names.includes(act) ? act : (names.includes(keep) ? keep : (names.includes(act) ? act : names[0] || ''));
     });
+    await readRepSheet();
   }
-  async function readRepFile() {
-    const f = $('vRepFile').files[0]; if (!f) return;
-    const X = await loadScript(LIB.xlsx, 'XLSX');
-    const buf = await f.arrayBuffer();
-    const wb = X.read(buf, { type: 'array', cellDates: false, raw: false });
-    // เลือกชีตแรกที่มีหัวตารางรายงานภาษี
-    let best = null;
-    wb.SheetNames.forEach(n => {
-      const rows = X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
-      const det = V.detectReport(rows);
-      if (!best || det.cols && Object.keys(det.cols).length > Object.keys(best.det.cols).length) best = { rows, det, n };
-    });
-    repRows = best.rows; repName = f.name;
-    $('vRepSheet').value = '';
-    afterReport(best.det);
+  /** ตัดคอลัมน์ผลตรวจเดิม (ที่ Add-in เขียนต่อท้าย) ออกก่อนอ่านรายงาน */
+  function cutInline(rows) {
+    let cut = -1;
+    rows.slice(0, 15).forEach(r => (r || []).forEach((v, j) => { if (String(v).startsWith(V.INLINE_TAG) && (cut < 0 || j < cut)) cut = j; }));
+    return cut < 0 ? rows : rows.map(r => (r || []).slice(0, cut));
   }
   async function readRepSheet() {
-    const n = $('vRepSheet').value; if (!n) return;
-    await Excel.run(async ctx => { repRows = await usedValues(ctx, n, 'values'); });
+    const n = $('vRepSheet').value; if (!n) { $('vRepInfo').textContent = 'ไม่พบชีต — เปิดไฟล์รายงานจาก PEAK ก่อน'; repRows = null; return; }
+    await Excel.run(async ctx => { repRows = cutInline(await usedValues(ctx, n, 'values')); });
     repName = n;
     afterReport(V.detectReport(repRows));
   }
   function afterReport(det) {
     const need = ['inv', 'date', 'base', 'vat'].filter(k => !(k in det.cols));
     if (need.length) {
-      $('vRepInfo').innerHTML = `<span class="bad">✘ ไม่พบคอลัมน์ ${need.join(', ')} ใน ${esc(repName)}</span> — ต้องมีหัวคอลัมน์ เลขที่ใบกำกับ / วันที่ / มูลค่า (ภาษี 7%) / ภาษีมูลค่าเพิ่ม`;
+      $('vRepInfo').innerHTML = `<span class="bad">✘ ชีต "${esc(repName)}" ไม่ใช่รายงานภาษี</span> — ไม่พบคอลัมน์ ${need.join(', ')} · เปิดชีตรายงานภาษีซื้อ/ขายจาก PEAK แล้วกด "อ่านใหม่"`;
+      $('v1').classList.remove('done');
       repRows = null; return;
     }
     const list = V.readReport(repRows, det);
@@ -76,7 +71,7 @@
     $('v1').classList.add('done');
   }
   function report() {
-    if (!repRows) throw new Error('ยังไม่ได้เลือกรายงานภาษี — อัปโหลดไฟล์รายงานจาก PEAK หรือเลือกชีตในขั้นที่ 1');
+    if (!repRows) throw new Error('ยังไม่ได้เลือกรายงานภาษี — เปิดไฟล์รายงานภาษีซื้อ/ขายจาก PEAK แล้วกด "อ่านใหม่" ในขั้นที่ 1');
     const det = V.detectReport(repRows);
     const list = V.readReport(repRows, det);
     if (!list.length) throw new Error('ไม่พบรายการในรายงาน');
@@ -272,11 +267,63 @@
     });
     return name;
   }
+  async function writeInline(k, chk, det) {
+    const t = V.inlineTable(k, chk);
+    const W = t.head.length;
+    await Excel.run(async ctx => {
+      const ws = ctx.workbook.worksheets.getItem(repName);
+      const all = await usedValues(ctx, repName, 'values');
+      const nRows = all.length;
+      // คอลัมน์เริ่ม: ที่เคยเขียนไว้ (หาจากหัว) หรือถัดจากคอลัมน์สุดท้ายที่มีข้อมูล เว้น 1 คอลัมน์
+      let start = -1, last = 0;
+      all.forEach(r => r.forEach((v, j) => { if (String(v).startsWith(V.INLINE_TAG) && start < 0) start = j; if (v !== '' && v !== null) last = Math.max(last, j); }));
+      if (start < 0) start = last + 2;
+      else { const old = ws.getRangeByIndexes(0, start, Math.max(nRows, 1), Math.max(W, last - start + 1)); try { old.conditionalFormats.clearAll(); } catch (e) { /* ignore */ } old.clear('All'); }
+      const hr = det.headerRow; // 0-based
+      const firstRow = hr, lastRow = Math.max(...[...t.byRow.keys()]) - 1;
+      const extraAt = Math.max(nRows, lastRow + 1) + 2;
+      const total = (extraAt + 2 + t.extra.length) - firstRow;
+      const grid = Array.from({ length: total }, () => Array(W).fill(''));
+      grid[0] = t.head.slice();
+      t.byRow.forEach((cells, rowNo) => { grid[rowNo - 1 - firstRow] = cells.map(v => v ?? ''); });
+      grid[extraAt - firstRow] = [t.summary, ...Array(W - 1).fill('')];
+      if (t.extra.length) {
+        grid[extraAt + 1 - firstRow] = [`ใบในไฟล์สแกนที่ไม่ตรงกับรายการใดในรายงาน ${t.extra.length} ใบ (อาจลืมบันทึก บันทึกผิดเดือน หรือเป็นเอกสารประกอบ)`, ...Array(W - 1).fill('')];
+        t.extra.forEach((cells, i) => { grid[extraAt + 2 - firstRow + i] = cells.map(v => v ?? ''); });
+      }
+      const rg = ws.getRangeByIndexes(firstRow, start, total, W);
+      t.textCols.forEach(c => { ws.getRangeByIndexes(firstRow, start + c, total, 1).numberFormat = Array(total).fill(['@']); });
+      rg.values = grid;
+      t.numCols.forEach(c => { ws.getRangeByIndexes(firstRow + 1, start + c, total - 1, 1).numberFormat = Array(total - 1).fill([NUMFMT]); });
+      const h = ws.getRangeByIndexes(firstRow, start, 1, W);
+      h.format.fill.color = '#0f6cbd'; h.format.font.color = '#ffffff'; h.format.font.bold = true; h.format.wrapText = true; h.format.verticalAlignment = 'Center';
+      t.statCols.forEach(c => { ws.getRangeByIndexes(firstRow + 1, start + c, total - 1, 1).format.horizontalAlignment = 'Center'; });
+      t.status.forEach((st, rowNo) => {
+        if (st === V.OK) return;
+        ws.getRangeByIndexes(rowNo - 1, start, 1, 2).format.fill.color = st === V.BAD ? '#fde7e9' : '#fff4ce';
+      });
+      ws.getRangeByIndexes(extraAt, start, 2, 1).format.font.bold = true;
+      try {
+        const area = ws.getRangeByIndexes(firstRow + 1, start, lastRow - firstRow, W);
+        [[V.OK, '#107c41'], [V.WARN, '#b57700'], [V.BAD, '#c50f1f']].forEach(([tx, c]) => {
+          const cf = area.conditionalFormats.add(Excel.ConditionalFormatType.containsText);
+          cf.textComparison.format.font.color = c; cf.textComparison.format.font.bold = true;
+          cf.textComparison.rule = { operator: Excel.ConditionalTextOperator.contains, text: tx };
+        });
+      } catch (e) { /* Excel รุ่นเก่า */ }
+      t.widths.forEach((w, i) => { ws.getRangeByIndexes(0, start + i, 1, 1).getEntireColumn().format.columnWidth = Math.floor(w * 7 + 5) * 0.75; });
+      ws.getRangeByIndexes(firstRow + 1, start + 1, total - 1, 1).format.wrapText = false;
+      ws.activate();
+      ws.getRangeByIndexes(firstRow, start, 1, 1).select();
+      await ctx.sync();
+    });
+    return repName;
+  }
   function showSummary(chk, sheet, usage, errors) {
     const c = s => chk.results.filter(x => x.overall === s).length;
     $('vSum').className = '';
     $('vSum').innerHTML = `<div class="sum"><div class="s-ok"><b>${c(V.OK)}</b>ผ่าน</div><div class="s-warn"><b>${c(V.WARN)}</b>ควรตรวจ</div><div class="s-bad"><b>${c(V.BAD)}</b>ไม่ผ่าน</div></div>` +
-      `<div class="hint">ผลอยู่ในชีต <b>${esc(sheet)}</b>` + (chk.extra.length ? ` · ใบในไฟล์สแกนที่ไม่อยู่ในรายงาน ${chk.extra.length} ใบ (ท้ายชีต)` : '') +
+      `<div class="hint">ผลอยู่ในชีต <b>${esc(sheet)}</b>${$('vOut').value === 'inline' ? ' (คอลัมน์ต่อท้ายทางขวาของรายงาน)' : ''}` + (chk.extra.length ? ` · ใบในไฟล์สแกนที่ไม่อยู่ในรายงาน ${chk.extra.length} ใบ (ใต้รายงาน)` : '') +
       (usage && usage.calls ? ` · AI อ่าน ${usage.calls} หน้า ใช้ ${usage.in.toLocaleString()} + ${usage.out.toLocaleString()} token ≈ ${V.costTHB(usage.model, usage.in, usage.out, USD_THB).toFixed(2)} บาท` : '') + '</div>' +
       (errors && errors.length ? `<div class="hint bad">อ่านไม่สำเร็จ ${errors.length} หน้า — กดปุ่มอ่านอีกครั้งเพื่อลองเฉพาะหน้าที่เหลือ<br>${errors.slice(0, 3).map(esc).join('<br>')}</div>` : '');
     const ul = $('vIssues'); ul.innerHTML = '';
@@ -307,11 +354,11 @@
     const chk = V.check(k, list, docs, co, period);
     const now = new Date();
     const tbl = V.resultTable(k, chk, {
-      company: co.name || det.meta.company, period, order: $('vOrder').value, when: now.toLocaleString('th-TH'),
+      company: co.name || det.meta.company, period, order: 'scan', when: now.toLocaleString('th-TH'),
       cost: res && res.usage.calls ? `ค่า AI รอบนี้ ≈ ${V.costTHB(res.usage.model, res.usage.in, res.usage.out, USD_THB).toFixed(2)} บาท` : '',
     });
     if (missing) tbl.rows[1].cells[0] += ` · ยังไม่ได้อ่าน ${missing} หน้า`;
-    const sheet = await writeResult(k, tbl, period);
+    const sheet = $('vOut').value === 'sheet' ? await writeResult(k, tbl, period) : await writeInline(k, chk, det);
     showSummary(chk, sheet, res && res.usage, res && res.errors);
     log(`ตรวจ VAT ${k === 'buy' ? 'ซื้อ' : 'ขาย'} เสร็จ — ดูชีต ${sheet}`, 'ok');
   }
@@ -325,7 +372,7 @@
       document.querySelector('header h1').textContent = which === 'vat' ? '🧾 ตรวจ VAT' : '📊 ออกงบการเงิน';
       document.querySelector('header p').textContent = which === 'vat' ? 'รายงานภาษีซื้อ/ขาย + สแกนใบกำกับ → AI อ่าน → ชนยอดทีละใบ' : 'งบทดลอง → ข้อมูลกิจการ → จัด Group → งบการเงิน + หมายเหตุ (รูปแบบงบแสงฟ้า)';
       store.set('tab', which);
-      if (which === 'vat') guard(listSheets);
+      if (which === 'vat') guard(() => listSheets(true));
     };
     $('tabBtnFS').onclick = () => tab('fs'); $('tabBtnVAT').onclick = () => tab('vat');
     $('vTax').value = store.get('vat.tax') || ''; $('vName').value = store.get('vat.name') || '';
@@ -333,12 +380,14 @@
     $('vModel').value = store.get('vat.model.' + $('aiProv').value) || VAT_MODEL[$('aiProv').value];
     $('aiProv').addEventListener('change', () => { $('vModel').value = store.get('vat.model.' + $('aiProv').value) || VAT_MODEL[$('aiProv').value]; });
     $('vModel').onchange = () => { store.set('vat.model.' + $('aiProv').value, $('vModel').value.trim()); updateScanInfo(); };
-    $('vRepFile').onchange = () => guard(readRepFile);
     $('vRepSheet').onchange = () => guard(readRepSheet);
     $('vScans').onchange = () => updateScanInfo();
     $('vReread').onchange = () => updateScanInfo();
-    $('vOrder').value = store.get('vat.order') || 'scan';
-    $('vOrder').onchange = () => store.set('vat.order', $('vOrder').value);
+    $('vOut').value = store.get('vat.out') || 'inline';
+    $('vOut').onchange = () => store.set('vat.out', $('vOut').value);
+    $('vRepReload').onclick = () => guard(() => listSheets(true));
+    // เปลี่ยนชีตใน Excel → อ่านรายงานจากชีตนั้นให้อัตโนมัติ
+    Excel.run(async ctx => { ctx.workbook.worksheets.onActivated.add(() => { if (!$('tabVAT').classList.contains('hide')) listSheets(true).catch(() => {}); }); await ctx.sync(); }).catch(() => {});
     $('vRun').onclick = () => guard(() => runCheck(true));
     $('vRecheck').onclick = () => guard(() => runCheck(false));
     $('vStop').onclick = () => { stopFlag = true; $('vStop').disabled = true; prog('กำลังหยุด… รอหน้าที่กำลังอ่านอยู่ให้เสร็จ'); };

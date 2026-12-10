@@ -384,6 +384,29 @@
     return { rows, headerRow: hdrIdx + 1, firstData: hdrIdx + 2, lastData, widths: { A: 6, B: 18, C: 11, D: 34, E: 15, F: 8, G: 14, H: 12, I: 14, J: 16, K: 8, L: 8, M: 11, N: 8, O: 8, P: 10, Q: 10, R: 10, S: 10, T: 8, U: 70, V: 40 } };
   }
 
+
+  // ================================================================ ผลต่อท้ายรายงาน (ค่าเริ่มต้น)
+  const INLINE_TAG = 'ผลตรวจ VAT ▸';
+  /** คอลัมน์ผลที่ต่อท้ายแต่ละแถวของรายงาน: { head, byRow: Map(rowNumber → cells), status: Map(rowNumber → overall), extra: [cells], summary } */
+  function inlineTable(kind, chk) {
+    const BUY = kind === 'buy';
+    const who = BUY ? 'ผู้ขาย' : 'ลูกค้า';
+    const keys = BUY ? ['found', 'inv', 'party', 'amt', 'vat7', 'date', 'self', 'doc', 'forbid'] : ['found', 'inv', 'party', 'amt', 'vat7', 'date', 'self', 'buyerInfo', 'seq'];
+    const stHead = BUY ? ['พบใบกำกับ', 'เลขที่ตรง', 'ผู้ขาย ชื่อ/เลข/สาขา', 'ยอดเงินตรง', 'VAT = 7%', 'วันที่ / 6 เดือน', 'ผู้ซื้อ (เรา) บนใบ', 'ประเภทใบกำกับ', 'ภาษีซื้อต้องห้าม']
+      : ['พบใบกำกับ', 'เลขที่ตรง', 'ลูกค้า ชื่อ/เลข/สาขา', 'ยอดเงินตรง', 'VAT = 7%', 'วันที่ในงวด', 'ผู้ขาย (เรา) บนใบ', 'ข้อมูลผู้ซื้อครบ', 'เลขที่ต่อเนื่อง'];
+    const head = [INLINE_TAG + ' ผลรวม', 'หมายเหตุ', 'ไฟล์ / หน้า', 'เลขที่บนใบ', 'วันที่บนใบ', who + 'บนใบ', 'เลข 13 หลักบนใบ', 'สาขาบนใบ', 'ฐานภาษีบนใบ', 'VAT บนใบ', 'รวมบนใบ', 'รายการ (AI สรุป)', ...stHead];
+    const ai = d => { if (!d) return ['', '', '', '', '', '', '', '', '', '']; const p = BUY ? d.seller : d.buyer;
+      return [`${d.file} : ${d.pages.join(',')}`, d.inv, fmtDate(d.date), p.name, p.tax, p.branch, d.base ?? '', d.vat ?? '', d.total ?? '', d.items]; };
+    const byRow = new Map(), status = new Map();
+    chk.results.forEach(x => { byRow.set(x.r.row, [x.overall, x.notes.join(' · '), ...ai(x.d), ...keys.map(k => x.st[k] ?? NA)]); status.set(x.r.row, x.overall); });
+    const extra = chk.extra.map(d => ['ไม่อยู่ในรายงาน', d.doc_type, ...ai(d), ...keys.map(() => '')]);
+    const c = s => chk.results.filter(x => x.overall === s).length;
+    const vr = r2(chk.results.reduce((a, x) => a + x.r.vat, 0)), vd = r2(chk.results.reduce((a, x) => a + (x.d && x.d.vat || 0), 0));
+    const summary = `สรุป: ✔ ผ่าน ${c(OK)} · ⚠ ควรตรวจ ${c(WARN)} · ✘ ไม่ผ่าน ${c(BAD)} · ไม่พบใบกำกับ ${chk.results.filter(x => !x.d).length} · VAT ตามรายงาน ${vr.toLocaleString('en-US', { minimumFractionDigits: 2 })} · VAT ตามใบที่จับคู่ได้ ${vd.toLocaleString('en-US', { minimumFractionDigits: 2 })} · ผลต่าง ${r2(vr - vd).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    const widths = [11, 60, 16, 16, 11, 30, 15, 8, 13, 11, 13, 36, ...stHead.map(() => 9)];
+    return { head, byRow, status, extra, summary, widths, numCols: [8, 9, 10], textCols: [2, 3, 4, 6, 7], statCols: [0, ...stHead.map((_, i) => 12 + i)] };
+  }
+
   // ================================================================ cost
   /** ราคาโดยประมาณ (USD ต่อ 1 ล้าน token) — อ้างอิงราคาประกาศของผู้ให้บริการ ณ ธ.ค. 2026 */
   function costTHB(model, tin, tout, rate) {
@@ -397,6 +420,6 @@
   }
 
   const PROMPT_VER = 2;
-  const api = { PROMPT_VER, invMatch, OK, WARN, BAD, NA, taxIdValid, normBranch, parseDate, fmtDate, normInv, nameSim, detectReport, readReport, pagePrompt, parsePage, groupPages, check, resultTable, costTHB };
+  const api = { INLINE_TAG, inlineTable, PROMPT_VER, invMatch, OK, WARN, BAD, NA, taxIdValid, normBranch, parseDate, fmtDate, normInv, nameSim, detectReport, readReport, pagePrompt, parsePage, groupPages, check, resultTable, costTHB };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.VatCore = api;
 })(this);
