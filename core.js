@@ -462,6 +462,18 @@
   function buildWorkbook(accounts, meta, oldInputs, customNotes) {
     oldInputs = oldInputs || new Map(); customNotes = customNotes || [];
     const inGroup = g => accounts.filter(a => a.group === g);
+    /** บัญชีในกลุ่มเดียวกันที่ตั้งชื่อ (Mapping คอลัมน์ B) เหมือนกัน → รวมเป็นบรรทัดเดียวในหมายเหตุ/รายละเอียด */
+    const mergeSameName = items => {
+      const out = [], at = new Map();
+      items.forEach(it => {
+        const k = it.label ? null : String(it.name || '').replace(/\s+/g, ' ').trim();
+        if (k && at.has(k)) { const o = at.get(k); o.codes.push(...it.codes); o.label = k; return; }
+        const o = { label: it.label, codes: it.codes.slice(), name: it.name };
+        if (k) at.set(k, o);
+        out.push(o);
+      });
+      return out;
+    };
     const present = a => nz(a.cur) || nz(a.prv);
     const used = new Set(accounts.filter(a => GROUP_BY_NAME[a.group] && present(a)).map(a => a.group));
     const ppeAll = inGroup(BY_KIND.ppe.name).filter(present);
@@ -638,9 +650,9 @@
       const out = []; const dep = { label: 'ค่าเสื่อมราคา', codes: [] };
       list.forEach(a => {
         if (/^ค่าเสื่อมราคา|^ค่าตัดจำหน่าย/.test(a.name) && !/สะสม/.test(a.name)) { if (!dep.codes.length) out.push(dep); dep.codes.push(a.code); }
-        else out.push({ label: null, codes: [a.code] });
+        else out.push({ label: null, codes: [a.code], name: a.name });
       });
-      return out;
+      return mergeSameName(out);
     };
     {
       const blocks = [];
@@ -822,7 +834,8 @@
         const deb = a => (nz(a.cur) ? a.cur : a.prv) > 0;
         return [...l.filter(a => !deb(a)), ...l.filter(deb)];
       };
-      const acctLines = (g, sign, idp) => noteList(g).map((a, i) => ({ id: idp + i, c: { B: cName(a.code), I: `=${cSum(a.code, 'E', sign)}`, K: `=${cSum(a.code, 'F', sign)}` }, s: { I: 'num', K: 'num' } }));
+      const acctLines = (g, sign, idp) => mergeSameName(noteList(g).map(a => ({ label: null, codes: [a.code], name: a.name }))).map((it, i) => ({ id: idp + i,
+        c: { B: it.label || cName(it.codes[0]), I: '=' + it.codes.map(c => cSum(c, 'E', sign)).join('+'), K: '=' + it.codes.map(c => cSum(c, 'F', sign)).join('+') }, s: { I: 'num', K: 'num' } }));
       const totRow = (label, ids, id, st, col) => ({ id, c: { [col || 'C']: label, I: R => `=${R.sum('I', ids)}`, K: R => `=${R.sum('K', ids)}` }, s: { I: 'num ' + (st || 'bt bd'), K: 'num ' + (st || 'bt bd') } });
       const placeholder = text => T('B', text, 'i grey');
 
